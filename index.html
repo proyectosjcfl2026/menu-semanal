@@ -33,6 +33,7 @@
     background: var(--cream);
     color: var(--charcoal);
     min-height: 100vh;
+    overflow-x: hidden;
   }
 
   /* ── HEADER ── */
@@ -91,12 +92,13 @@
     display: flex;
     background: white;
     border-bottom: 2px solid var(--gray-light);
-    overflow-x: auto;
-    scrollbar-width: none;
   }
   .nav-tabs::-webkit-scrollbar { display: none; }
   .nav-tab {
-    padding: 14px 20px;
+    flex: 1 1 0;
+    min-width: 0;
+    justify-content: center;
+    padding: 14px 6px;
     font-family: 'DM Sans', sans-serif;
     font-size: 0.85rem;
     font-weight: 500;
@@ -232,8 +234,8 @@
     margin-bottom: 8px;
   }
   @media(max-width:600px) {
-    .ingredient-row { grid-template-columns: 1fr 1fr; }
-    .ingredient-row .del-btn { grid-column: span 2; }
+    .ingredient-row { grid-template-columns: 1fr 72px; }
+    .ingredient-row .del-btn { padding: 8px; }
   }
   .del-btn {
     background: #ffeaea;
@@ -354,6 +356,7 @@
   }
 
   /* ── STOCK TABLE ── */
+  .stock-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
   .stock-table {
     width: 100%;
     border-collapse: collapse;
@@ -531,8 +534,19 @@
   @media(max-width:480px) {
     .main { padding: 16px; }
     .card { padding: 16px; }
+    .app-header { padding: 0 14px; }
     .app-header h1 { font-size: 1.1rem; }
+    .app-header .subtitle { font-size: 0.6rem; letter-spacing: 0.8px; }
+    .nav-tab { font-size: 0.76rem; padding: 12px 2px; gap: 3px; }
+    .stock-table th, .stock-table td { padding: 8px 5px; font-size: 0.82rem; }
+    .stock-table td:first-child { word-break: break-word; }
+    .stock-table select { max-width: 92px; }
+    .stock-qty-input { width: 62px; }
+    .btn { padding: 9px 14px; font-size: 0.84rem; }
+    #toast { white-space: normal; text-align: center; width: calc(100% - 32px); }
   }
+  .loading-state { text-align:center; padding:32px 16px; color:var(--gray-mid); font-size:0.92rem; }
+  .btn:disabled { opacity: 0.55; cursor: wait; transform: none; }
 </style>
 </head>
 <body>
@@ -580,11 +594,11 @@
       <p style="font-size:0.82rem;color:var(--gray-mid);margin-bottom:12px;">
         Semana del <strong id="semana-label">—</strong> · Haz clic en cualquier comida/cena para cambiarla. <span style="background:var(--gold);width:8px;height:8px;display:inline-block;border-radius:50%;vertical-align:middle;"></span> = reutilizable
       </p>
-      <div class="menu-grid" id="menu-grid"></div>
+      <div class="menu-grid" id="menu-grid"><div class="loading-state" style="grid-column:1/-1">⏳ Cargando tu menú…</div></div>
     </div>
     <div class="card">
       <div class="card-title">📊 Resumen de la semana</div>
-      <div id="menu-resumen" style="font-size:0.88rem;color:var(--gray-mid);">Genera un menú para ver el resumen.</div>
+      <div id="menu-resumen" style="font-size:0.88rem;color:var(--gray-mid);">⏳ Cargando tu menú…</div>
     </div>
   </section>
 
@@ -629,15 +643,12 @@
       <div class="flex items-center justify-between flex-wrap gap-8 mb-16">
         <div class="card-title" style="margin-bottom:0">🛒 Lista de la compra</div>
         <div class="flex gap-8 flex-wrap">
-          <button class="btn btn-secondary" onclick="generarListaCompra()">🔄 Recalcular</button>
+          <button class="btn btn-secondary" onclick="generarListaCompra({manual:true})">🔄 Recalcular</button>
           <button class="btn btn-sage" onclick="marcarCompraRealizada()">✅ Compra realizada</button>
         </div>
       </div>
       <div id="compra-container">
-        <div class="empty-state">
-          <div class="icon">🛒</div>
-          <p>Genera un menú y pulsa "Recalcular"<br>para ver la lista de la compra.</p>
-        </div>
+        <div class="loading-state">⏳ Cargando tu menú…</div>
       </div>
     </div>
     <div class="card">
@@ -748,6 +759,7 @@
     <div class="modal-title">⚙️ Configuración</div>
 
     <div class="info-box">
+      Los valores ya configurados no se muestran: deja un campo vacío para no cambiarlo y rellénalo solo si quieres sustituirlo.<br>
       Para conectar con Google Sheets necesitas:
       <ol style="margin-top:8px;padding-left:18px;line-height:2;">
         <li>Crear una Google Sheet y copiar su <strong>ID</strong> (el trozo largo de la URL)</li>
@@ -759,18 +771,23 @@
 
     <div class="config-field">
       <label>ID de Google Sheet</label>
-      <input type="text" id="cfg-sheet-id" placeholder="1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms">
+      <input type="password" id="cfg-sheet-id" autocomplete="off" placeholder="Déjalo vacío para no cambiarlo">
       <div class="config-note">Lo encuentras en la URL: docs.google.com/spreadsheets/d/<strong>[ESTE ES EL ID]</strong>/edit</div>
     </div>
     <div class="config-field">
       <label>API Key de Google</label>
-      <input type="text" id="cfg-api-key" placeholder="AIzaSy...">
+      <input type="password" id="cfg-api-key" autocomplete="off" placeholder="Déjalo vacío para no cambiarla">
       <div class="config-note">Crea una en <a href="https://console.cloud.google.com" target="_blank">console.cloud.google.com</a> → APIs → Sheets API → Credenciales</div>
     </div>
     <div class="config-field">
       <label>URL del Apps Script (para escritura)</label>
-      <input type="text" id="cfg-script-url" placeholder="https://script.google.com/macros/s/.../exec">
+      <input type="password" id="cfg-script-url" autocomplete="off" placeholder="Déjalo vacío para no cambiarla">
       <div class="config-note">Necesario para guardar recetas, stock y menú en Sheets. <a href="#" onclick="abrirAyudaScript(); return false;">📖 Cómo obtenerla</a></div>
+    </div>
+    <div class="config-field">
+      <label>Token de escritura</label>
+      <input type="password" id="cfg-write-token" autocomplete="off" placeholder="El que hayáis elegido en casa">
+      <div class="config-note">Se guarda solo en este navegador y se envía al Apps Script al guardar cambios. Sin token no se puede guardar. <a href="#" onclick="olvidarToken(); return false;">Olvidar el token de este navegador</a></div>
     </div>
     <div class="config-field">
       <label>Número de personas</label>
@@ -894,6 +911,8 @@ const DEFAULT_CONFIG = {
 
 let state = {
   config: { ...DEFAULT_CONFIG },
+  cargando: true,
+  cambiosSinGuardar: false,
   recetas: [],
   stock: [],
   menu: {},
@@ -939,10 +958,61 @@ let state = {
 }*/
 
 // ═══════════════════════════════════════════════════════
+// TOKEN DE ESCRITURA Y CAMBIOS SIN GUARDAR
+// ═══════════════════════════════════════════════════════
+const TOKEN_KEY = 'menu_write_token';
+const CONFIG_KEY = 'menu_app_config';
+
+function getWriteToken() {
+  try { return localStorage.getItem(TOKEN_KEY) || ''; } catch(e) { return ''; }
+}
+function setWriteToken(token) {
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch(e) {}
+}
+function olvidarToken() {
+  setWriteToken('');
+  const campo = document.getElementById('cfg-write-token');
+  if (campo) campo.value = '';
+  showToast('Token olvidado en este navegador');
+}
+// Antes de cualquier escritura: si no hay token guardado, pedirlo una vez.
+function ensureWriteToken() {
+  let token = getWriteToken();
+  if (token) return token;
+  token = prompt('Introduce el token de escritura para guardar cambios.\nSe guardará solo en este navegador.');
+  if (!token || !token.trim()) {
+    showToast('Sin token no se ha guardado nada', 'error');
+    return '';
+  }
+  token = token.trim();
+  setWriteToken(token);
+  return token;
+}
+
+function marcarCambios() { state.cambiosSinGuardar = true; }
+function limpiarCambios() { state.cambiosSinGuardar = false; }
+window.addEventListener('beforeunload', (e) => {
+  if (state.cambiosSinGuardar) { e.preventDefault(); e.returnValue = ''; }
+});
+
+function cargarConfigLocal() {
+  try {
+    const raw = localStorage.getItem(CONFIG_KEY);
+    if (raw) state.config = { ...DEFAULT_CONFIG, ...JSON.parse(raw) };
+  } catch(e) {}
+}
+function guardarConfigLocal() {
+  try { localStorage.setItem(CONFIG_KEY, JSON.stringify(state.config)); } catch(e) {}
+}
+
+// ═══════════════════════════════════════════════════════
 // INIT
 // ═══════════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', () => {
-  //loadLocal();
+  cargarConfigLocal();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -951,9 +1021,6 @@ document.addEventListener('DOMContentLoaded', () => {
   //renderListaCompra();
   //renderCocinadas();
   updateConfigBanner();
-  // Rellenar config form
-  document.getElementById('cfg-sheet-id').value = state.config.sheetId || '';
-  document.getElementById('cfg-api-key').value = state.config.apiKey || '';
   document.getElementById('cfg-personas').value = state.config.personas || 4;
 });
 
@@ -970,6 +1037,10 @@ function updateConfigBanner() {
 // NAVIGATION
 // ═══════════════════════════════════════════════════════
 function showSection(id) {
+  const actual = document.querySelector('.section.active');
+  if (state.cambiosSinGuardar && actual && actual.id !== 'section-' + id) {
+    if (!confirm('Tienes cambios sin guardar. ¿Cambiar de pestaña de todos modos?')) return;
+  }
   document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
   document.querySelectorAll('.nav-tab').forEach(t => t.classList.remove('active'));
   document.getElementById('section-' + id).classList.add('active');
@@ -1087,6 +1158,7 @@ function renderMenuGrid() {
 
 function renderMenuResumen() {
   const resumen = document.getElementById('menu-resumen');
+  if (state.cargando) { resumen.textContent = '⏳ Cargando tu menú…'; return; }
   const total = DIAS.length * 2;
   let rellenados = 0;
   let reutilizables = 0;
@@ -1113,6 +1185,8 @@ function generarMenuAleatorio() {
     showToast('Añade recetas primero', 'error');
     return;
   }
+  const hayMenu = Object.values(state.menu).some(s => s && s.receta_id);
+  if (hayMenu && !confirm('Esto sustituirá el menú actual por uno aleatorio. ¿Seguir?')) return;
   const newMenu = {};
   const usadasEsSemana = {}; // receta_id -> [slots usados]
 
@@ -1158,14 +1232,18 @@ function generarMenuAleatorio() {
   });
 
   state.menu = newMenu;
+  marcarCambios();
   renderMenuGrid();
+  generarListaCompra();
   showToast('¡Menú generado! Puedes ajustarlo manualmente.', 'success');
 }
 
 function limpiarMenu() {
   if (!confirm('¿Limpiar todo el menú?')) return;
   state.menu = {};
+  marcarCambios();
   renderMenuGrid();
+  generarListaCompra();
   showToast('Menú limpiado');
 }
 
@@ -1177,7 +1255,7 @@ function guardarMenu() {
     showToast('Menú guardado localmente ✓', 'success');
   }
 }
-function guardarComentarioSlot() {
+async function guardarComentarioSlot() {
   const { dia, turno } = state.slotActivo;
   const key = `${dia}_${turno}`;
 
@@ -1192,12 +1270,10 @@ function guardarComentarioSlot() {
   state.menu[key].comentario =
     document.getElementById('slot-comentario').value.trim();
 
-  saveMenuToSheets();
-
   cerrarModal('modal-slot');
   renderMenuGrid();
-
-  showToast('Comentario guardado ✓', 'success');
+  const ok = await saveMenuToSheets();
+  if (ok) { limpiarCambios(); showToast('Comentario guardado ✓', 'success'); }
 }
 // ═══════════════════════════════════════════════════════
 // MODAL SLOT
@@ -1282,8 +1358,10 @@ function elegirRecetaSlot(recetaId) {
   comentario: document.getElementById('slot-comentario').value.trim()
 };
 
+  marcarCambios();
   cerrarModal('modal-slot');
   renderMenuGrid();
+  generarListaCompra();
 
   if (reutilizable_de) {
     showToast('♻️ Reutilizada: no duplica ingredientes', 'success');
@@ -1293,8 +1371,10 @@ function elegirRecetaSlot(recetaId) {
 function limpiarSlot() {
   const { dia, turno } = state.slotActivo;
   delete state.menu[`${dia}_${turno}`];
+  marcarCambios();
   cerrarModal('modal-slot');
   renderMenuGrid();
+  generarListaCompra();
 }
 
 // ═══════════════════════════════════════════════════════
@@ -1370,6 +1450,7 @@ function guardarReceta() {
     showToast('Receta añadida ✓', 'success');
   }
 
+  if (state.config.scriptUrl && !ensureWriteToken()) { marcarCambios(); renderRecetas(); return; }
   actualizarStockConIngredientes(receta);
   //saveLocal();
   cerrarModal('modal-receta');
@@ -1384,7 +1465,8 @@ function guardarReceta() {
       scriptPost('saveIngredientes', { ingredientes }),
       scriptPost('saveStock', { stock: state.stock }),
     ]).then(results => {
-      if (results.every(Boolean)) showToast('Receta guardada en Sheets ✓', 'success');
+      if (results.every(Boolean)) { limpiarCambios(); generarListaCompra(); showToast('Receta guardada en Sheets ✓', 'success'); }
+      else marcarCambios();
     });
     return; // el toast lo muestra la Promise
   }
@@ -1432,9 +1514,10 @@ function eliminarReceta(id) {
   Object.keys(state.menu).forEach(k => {
     if (state.menu[k].receta_id === id) delete state.menu[k];
   });
-  //saveLocal();
+  marcarCambios();
   renderRecetas();
   renderMenuGrid();
+  generarListaCompra();
   showToast('Receta eliminada');
 }
 
@@ -1455,6 +1538,7 @@ function renderStock() {
     return;
   }
   cont.innerHTML = `
+    <div class="stock-wrap">
     <table class="stock-table">
       <thead>
         <tr>
@@ -1469,13 +1553,13 @@ function renderStock() {
           <tr>
             <td><strong>${s.ingrediente}</strong></td>
             <td>
-              <select onchange="state.stock[${i}].unidad=this.value" style="width:auto;padding:5px 8px;font-size:0.82rem;">
+              <select onchange="state.stock[${i}].unidad=this.value; marcarCambios(); generarListaCompra();" style="width:auto;padding:5px 8px;font-size:0.82rem;">
                 ${UNIDADES.map(u => `<option value="${u}" ${s.unidad===u?'selected':''}>${u}</option>`).join('')}
               </select>
             </td>
             <td>
               <input type="number" class="stock-qty-input" value="${s.cantidad_disponible}" min="0" step="0.1"
-                onchange="state.stock[${i}].cantidad_disponible=parseFloat(this.value)||0">
+                onchange="state.stock[${i}].cantidad_disponible=parseFloat(this.value)||0; marcarCambios(); generarListaCompra();">
             </td>
             <td>
               <button class="del-btn" onclick="eliminarStock(${i})">✕</button>
@@ -1484,6 +1568,7 @@ function renderStock() {
         `).join('')}
       </tbody>
     </table>
+    </div>
   `;
 }
 
@@ -1491,26 +1576,34 @@ function agregarIngredienteStock() {
   const nombre = prompt('Nombre del ingrediente:');
   if (!nombre) return;
   state.stock.push({ ingrediente: nombre.trim(), unidad: 'g', cantidad_disponible: 0 });
+  marcarCambios();
   renderStock();
 }
 
 function eliminarStock(i) {
   state.stock.splice(i, 1);
+  marcarCambios();
   renderStock();
+  generarListaCompra();
 }
 
-function guardarStock() {
-  //saveLocal();
-  showToast('Stock guardado ✓', 'success');
-  if (state.config.sheetId && state.config.apiKey) {
-    saveStockToSheets();
+async function guardarStock() {
+  if (state.config.scriptUrl) {
+    const ok = await saveStockToSheets();
+    if (ok) limpiarCambios();
+  } else {
+    showToast('Stock guardado ✓', 'success');
+    limpiarCambios();
   }
 }
 
 // ═══════════════════════════════════════════════════════
 // LISTA DE COMPRA
 // ═══════════════════════════════════════════════════════
-function generarListaCompra() {
+function generarListaCompra(opciones = {}) {
+  const manual = !!opciones.manual;
+  const compradosPrevios = {};
+  (state.listaCompra || []).forEach(i => { if (i.comprado) compradosPrevios[i.nombre.toLowerCase()] = true; });
   const necesidades = {};
   const conteoRecetas = {};
 
@@ -1552,7 +1645,7 @@ function generarListaCompra() {
         disponible,
         aComprar: Math.max(0, n.cantidad - disponible),
         unidad: n.unidad,
-        comprado: false
+        comprado: !!compradosPrevios[n.nombre.toLowerCase()]
       };
     })
     .filter(i => i.necesario > 0)
@@ -1561,15 +1654,22 @@ function generarListaCompra() {
     );
 
   renderListaCompra();
-  showSection('compra');
-  showToast('Lista de la compra actualizada ✓', 'success');
+  if (manual) showToast('Lista de la compra actualizada ✓', 'success');
 }
 
 function renderListaCompra() {
   const cont = document.getElementById('compra-container');
   const items = state.listaCompra;
+  if (state.cargando) {
+    cont.innerHTML = '<div class="loading-state">⏳ Cargando tu menú…</div>';
+    return;
+  }
   if (!items || items.length === 0) {
-    cont.innerHTML = `<div class="empty-state"><div class="icon">🛒</div><p>Genera un menú y pulsa "Recalcular"<br>para ver la lista de la compra.</p></div>`;
+    const hayMenu = Object.values(state.menu).some(s => s && s.receta_id);
+    cont.innerHTML = hayMenu
+      ? `<div class="empty-state"><div class="icon">✅</div><p>Con el menú actual no necesitas comprar nada:<br>todo está cubierto por el stock o las recetas no llevan ingredientes.</p></div>`
+      : `<div class="empty-state"><div class="icon">🛒</div><p>Todavía no hay platos en el menú.<br>En cuanto añadas alguno, la lista se calculará sola.</p></div>`;
+    renderCocinadas();
     return;
   }
 
@@ -1630,9 +1730,9 @@ function marcarCompraRealizada() {
       }
     }
   });
-  //saveLocal();
+  marcarCambios();
   renderStock();
-  renderListaCompra();
+  generarListaCompra();
   showToast('¡Stock actualizado con la compra! ✓', 'success');
 }
 
@@ -1682,9 +1782,9 @@ function marcarCocinadas() {
     });
   });
 
-  //saveLocal();
+  marcarCambios();
   renderStock();
-  renderListaCompra();
+  generarListaCompra();
   showToast(`${checks.length} receta(s) cocinadas. Stock actualizado ✓`, 'success');
 }
 
@@ -1696,19 +1796,29 @@ function formatCantidad(n) {
 // CONFIG & GOOGLE SHEETS
 // ═══════════════════════════════════════════════════════
 function openConfig() {
-  document.getElementById('cfg-sheet-id').value = state.config.sheetId || '';
-  document.getElementById('cfg-api-key').value = state.config.apiKey || '';
-  document.getElementById('cfg-script-url').value = state.config.scriptUrl || '';
+  // Nunca se muestran los valores guardados: campo vacío = no cambiar.
+  document.getElementById('cfg-sheet-id').value = '';
+  document.getElementById('cfg-api-key').value = '';
+  document.getElementById('cfg-script-url').value = '';
+  document.getElementById('cfg-write-token').value = '';
+  document.getElementById('cfg-write-token').placeholder = getWriteToken()
+    ? 'Token guardado en este navegador (vacío = no cambiar)'
+    : 'El que hayáis elegido en casa';
   document.getElementById('cfg-personas').value = state.config.personas || 4;
   document.getElementById('modal-config').classList.remove('hidden');
 }
 
 function guardarConfig() {
-  state.config.sheetId = document.getElementById('cfg-sheet-id').value.trim();
-  state.config.apiKey = document.getElementById('cfg-api-key').value.trim();
-  state.config.scriptUrl = document.getElementById('cfg-script-url').value.trim();
+  const sheetId = document.getElementById('cfg-sheet-id').value.trim() || state.config.sheetId;
+  const apiKey = document.getElementById('cfg-api-key').value.trim() || state.config.apiKey;
+  const scriptUrl = document.getElementById('cfg-script-url').value.trim();
+  const token = document.getElementById('cfg-write-token').value.trim();
+  if (sheetId) state.config.sheetId = sheetId;
+  if (apiKey) state.config.apiKey = apiKey;
+  if (scriptUrl) state.config.scriptUrl = scriptUrl;
+  if (token) setWriteToken(token);
   state.config.personas = parseInt(document.getElementById('cfg-personas').value);
-  //saveLocal();
+  guardarConfigLocal();
   updateConfigBanner();
   cerrarModal('modal-config');
   showToast('Configuración guardada ✓', 'success');
@@ -1734,7 +1844,7 @@ async function probarConexion() {
 }
 
 async function probarScript() {
-  const url = document.getElementById('cfg-script-url').value.trim();
+  const url = document.getElementById('cfg-script-url').value.trim() || state.config.scriptUrl;
   if (!url) { showToast('Introduce primero la URL del Apps Script', 'error'); return; }
   showToast('Probando escritura...');
   try {
@@ -1754,12 +1864,18 @@ async function probarScript() {
 async function scriptPost(action, payload) {
   const url = state.config.scriptUrl;
   if (!url) return false;
+  const token = ensureWriteToken();
+  if (!token) return false;
   try {
     const res = await fetch(url, {
       method: 'POST',
-      body: JSON.stringify({ action, ...payload }),
+      body: JSON.stringify({ action, token, ...payload }),
     });
     const data = await res.json();
+    if (data.ok !== true && /token|unauthor|autoriz/i.test(String(data.error || ''))) {
+      setWriteToken('');
+      showToast('Token rechazado: vuelve a guardarlo para introducirlo de nuevo', 'error');
+    }
     return data.ok === true;
   } catch(e) {
     console.error('Apps Script error:', e);
@@ -1782,6 +1898,12 @@ async function syncAllToSheets() {
     scriptPost('saveStock', { stock: state.stock }),
     scriptPost('saveMenu', { menu: state.menu }),
   ]);
+}
+
+function terminarCarga() {
+  state.cargando = false;
+  renderRecetas(); renderStock(); renderMenuGrid();
+  generarListaCompra();
 }
 
 async function loadFromSheets() {
@@ -1826,8 +1948,7 @@ async function loadFromSheets() {
 
 });
         });
-        //saveLocal();
-        renderRecetas(); renderStock(); renderMenuGrid(); renderListaCompra();
+        terminarCarga();
         showToast('Datos cargados desde Google Sheets ✓', 'success');
         return;
       }
@@ -1835,7 +1956,7 @@ async function loadFromSheets() {
   }
 
   // Fallback: leer via API Key (solo lectura)
-  if (!state.config.sheetId || !state.config.apiKey) return;
+  if (!state.config.sheetId || !state.config.apiKey) { terminarCarga(); return; }
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${state.config.sheetId}/values`;
   const key = `?key=${state.config.apiKey}`;
   try {
@@ -1878,22 +1999,26 @@ if (row[2]) state.menu[`${row[0]}_cena`] = {
 };
       });
     }
-    //saveLocal();
-    renderRecetas(); renderStock(); renderMenuGrid(); renderListaCompra();
+    terminarCarga();
     showToast('Datos cargados desde Google Sheets ✓', 'success');
   } catch(e) {
+    terminarCarga();
     showToast('Error cargando Sheets: ' + e.message, 'error');
   }
 }
 
 async function saveMenuToSheets() {
   const ok = await scriptPost('saveMenu', { menu: state.menu });
-  showToast(ok ? '✅ Menú guardado en Sheets' : '💾 Guardado local (sin Apps Script)', ok ? 'success' : '');
+  if (ok) limpiarCambios();
+  showToast(ok ? '✅ Menú guardado en Sheets' : '⚠️ No se ha guardado en Sheets', ok ? 'success' : 'error');
+  return ok;
 }
 
 async function saveStockToSheets() {
   const ok = await scriptPost('saveStock', { stock: state.stock });
-  showToast(ok ? '✅ Stock guardado en Sheets' : '💾 Guardado local (sin Apps Script)', ok ? 'success' : '');
+  if (ok) limpiarCambios();
+  showToast(ok ? '✅ Stock guardado en Sheets' : '⚠️ No se ha guardado en Sheets', ok ? 'success' : 'error');
+  return ok;
 }
 
 function copiarPlantilla() {
