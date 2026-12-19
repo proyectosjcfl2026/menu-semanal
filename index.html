@@ -673,7 +673,7 @@
           <button class="btn btn-sage" onclick="marcarCompraRealizada()">✅ Compra realizada</button>
         </div>
       </div>
-      <p style="font-size:0.82rem;color:var(--gray-mid);margin-bottom:12px;">Cantidades escaladas por comensales de cada hueco (👥 en la tarjeta del día; las recetas se entienden para 4). Lo reutilizado no se cuenta dos veces.</p>
+      <p style="font-size:0.82rem;color:var(--gray-mid);margin-bottom:12px;">Cantidades escaladas por comensales de cada hueco (👥 en la tarjeta del día). Las recetas reutilizables traen ingredientes para 6 y el resto para 4; en el desglose se ve como 👥raciones/base. Lo reutilizado no se cuenta dos veces.</p>
       <div id="compra-container">
         <div class="loading-state">⏳ Cargando tu menú…</div>
       </div>
@@ -1129,6 +1129,7 @@ function renderSemanaLabel() {
 }
 
 function renderMenuGrid() {
+  const vinculos = vinculosReutilizados(state.menu, state.recetas);
   const grid = document.getElementById('menu-grid');
   grid.innerHTML = '';
   DIAS.forEach((dia, i) => {
@@ -1157,8 +1158,8 @@ function renderMenuGrid() {
     ? `
       <div class="menu-slot-recipe">
         ${recetaComida.nombre}
-        ${comidaSlot.reutilizable_de
-          ? '<span class="reutilizable-badge" title="Reutilizada"></span>'
+        ${vinculos[comidaKey]
+          ? `<span class="reutilizable-badge" title="Reutilizada de ${vinculos[comidaKey].replace('_', ' ')}"></span>`
           : ''}
 
         ${comidaSlot.comentario
@@ -1193,8 +1194,8 @@ function renderMenuGrid() {
     ? `
       <div class="menu-slot-recipe">
         ${recetaCena.nombre}
-        ${cenaSlot.reutilizable_de
-          ? '<span class="reutilizable-badge" title="Reutilizada"></span>'
+        ${vinculos[cenaKey]
+          ? `<span class="reutilizable-badge" title="Reutilizada de ${vinculos[cenaKey].replace('_', ' ')}"></span>`
           : ''}
 
         ${cenaSlot.comentario
@@ -1234,10 +1235,11 @@ function renderMenuResumen() {
   const total = DIAS.length * 2;
   let rellenados = 0;
   let reutilizables = 0;
-  Object.values(state.menu).forEach(slot => {
+  const vinculos = vinculosReutilizados(state.menu, state.recetas);
+  Object.entries(state.menu).forEach(([clave, slot]) => {
     if (slot && slot.receta_id) {
       rellenados++;
-      if (slot.reutilizable_de) reutilizables++;
+      if (vinculos[clave]) reutilizables++;
     }
   });
   const pct = Math.round((rellenados / total) * 100);
@@ -1973,6 +1975,7 @@ function botonesHueco(dia, turno) {
     `<button class="hueco-btn" title="Regenerar solo este hueco" onclick="event.stopPropagation(); regenerarHueco('${dia}','${turno}')">🎲</button>`;
 }
 function opcionesGenerador(soloHuecos) {
+  normalizarVinculosMenu(state.menu, state.recetas);
   return {
     menuActual: state.menu,
     bloqueados: clavesBloqueadas(),
@@ -1982,6 +1985,7 @@ function opcionesGenerador(soloHuecos) {
 }
 function aplicarGeneracion(resultado, mensaje) {
   state.menu = resultado.menu;
+  normalizarVinculosMenu(state.menu, state.recetas);
   marcarCambios();
   renderMenuGrid();
   generarListaCompra();
@@ -1991,6 +1995,7 @@ function aplicarGeneracion(resultado, mensaje) {
     : mensaje, 'success');
 }
 function regenerarHueco(dia, turno) {
+  normalizarVinculosMenu(state.menu, state.recetas);
   if (state.recetas.length === 0) { showToast('Añade recetas primero', 'error'); return; }
   if (estaBloqueado(dia, turno) && state.menu[dia + '_' + turno]?.receta_id) {
     showToast('🔒 Hueco bloqueado: desbloquéalo para regenerarlo', 'error');
@@ -2008,6 +2013,7 @@ function regenerarHueco(dia, turno) {
   aplicarGeneracion(resultado, `🎲 ${dia} ${turno} regenerado`);
 }
 function regenerarDia(dia) {
+  normalizarVinculosMenu(state.menu, state.recetas);
   if (state.recetas.length === 0) { showToast('Añade recetas primero', 'error'); return; }
   const huecos = ['comida', 'cena']
     .filter(turno => !(estaBloqueado(dia, turno) && state.menu[dia + '_' + turno]?.receta_id))
@@ -2151,54 +2157,30 @@ function filtrarRecetasSlot() {
 function elegirRecetaSlot(recetaId) {
   const { dia, turno } = state.slotActivo;
   const key = `${dia}_${turno}`;
-
-  const receta = state.recetas.find(r => r.id === recetaId);
-  let reutilizable_de = null;
-
-  // Buscar un cocinado previo de esta receta que aún no tenga reutilización
-  if (receta && receta.reutilizable !== 'no') {
-    for (const [k, slot] of Object.entries(state.menu)) {
-      if (!slot) continue;
-      if (slot.receta_id !== recetaId) continue;
-      if (slot.reutilizable_de) continue; // este ya es reutilizado
-
-      // Ver si este original ya tiene una reutilización
-      const yaReutilizado = Object.values(state.menu)
-        .some(s => s && s.reutilizable_de === k);
-      if (yaReutilizado) continue;
-
-      // Regla días seguidos
-      if (receta.reutilizable === 'si-seguidos') {
-        const diaOrig = k.split('_')[0];
-        const idxOrig = DIAS.indexOf(diaOrig);
-        const idxNuevo = DIAS.indexOf(dia);
-        if (Math.abs(idxNuevo - idxOrig) !== 1) continue;
-      }
-
-      reutilizable_de = k;
-      break;
-    }
-  }
-
   state.menu[key] = {
-  receta_id: recetaId,
-  reutilizable_de,
-  comentario: document.getElementById('slot-comentario').value.trim()
-};
-
+    receta_id: recetaId,
+    reutilizable_de: null,
+    comentario: document.getElementById('slot-comentario').value.trim()
+  };
+  // El vínculo se deriva de las repeticiones de la semana: poner la misma
+  // receta reutilizable el domingo y el martes (en cualquier orden) marca
+  // el martes como resto del domingo; cambiar una de las dos lo rompe.
+  const vinculos = normalizarVinculosMenu(state.menu, state.recetas);
   marcarCambios();
   cerrarModal('modal-slot');
   renderMenuGrid();
   generarListaCompra();
-
-  if (reutilizable_de) {
+  if (vinculos[key]) {
     showToast('♻️ Reutilizada: no duplica ingredientes', 'success');
+  } else if (Object.values(vinculos).includes(key)) {
+    showToast('♻️ Vinculada como origen de un resto: no duplica ingredientes', 'success');
   }
 }
 
 function limpiarSlot() {
   const { dia, turno } = state.slotActivo;
   delete state.menu[`${dia}_${turno}`];
+  normalizarVinculosMenu(state.menu, state.recetas);
   marcarCambios();
   cerrarModal('modal-slot');
   renderMenuGrid();
@@ -3595,19 +3577,70 @@ async function guardarStock() {
 /* INICIO_COMENSALES_FASE2 */
 // ═══════════════════════════════════════════════════════
 // COMENSALES POR HUECO Y COMPRA ESCALADA (fase 2)
-// Las cantidades de receta se entienden para 4 comensales
-// (familia). Cada hueco escala según sus comensales: por
-// defecto sábado y domingo 4/4, y de lunes a viernes comida
-// 2 (solo adultos, niños en el cole) y cena 4.
+// Base de raciones de cada receta: las reutilizables que ya
+// tenía Jacobo traen ingredientes para 6 comensales (cocinar
+// una vez y comer dos: p. ej. domingo 4 + martes 2 = ×1) y
+// el resto para 4 (familia). Cada hueco escala según sus
+// comensales: por defecto sábado y domingo 4/4, y de lunes a
+// viernes comida 2 (solo adultos, niños en el cole) y cena 4.
 // Lo reutilizado no se compra dos veces: sus raciones se
-// suman al hueco donde se cocina (domingo 4 + martes 2 =
-// cocinar 6 raciones el domingo, ×1,5) y el hueco reutilizado
-// no añade compra. El miércoles de congelado tampoco añade
-// si esa receta ya se cocina en otro hueco de la semana; si
-// no consta origen, cuenta una vez escalado a sus comensales.
+// suman al hueco donde se cocina y el hueco reutilizado no
+// añade compra. El vínculo se deriva de la semana (ver
+// vinculosReutilizados), así que también vale puesto a mano o
+// cargado de la hoja sin reutilizable_de.
 // ═══════════════════════════════════════════════════════
 const DIAS_COMENSALES = ['Sábado','Domingo','Lunes','Martes','Miércoles','Jueves','Viernes'];
 const COMENSALES_BASE_RECETA = 4;
+const COMENSALES_BASE_REUTILIZABLE = 6;
+function baseRacionesReceta(receta) {
+  return receta && receta.reutilizable && receta.reutilizable !== 'no'
+    ? COMENSALES_BASE_REUTILIZABLE : COMENSALES_BASE_RECETA;
+}
+
+// Vínculos de reutilización derivados del menú de la semana.
+// La primera aparición de una receta reutilizable es el hueco donde se
+// cocina; las siguientes son resto de ese origen si encajan con su tipo:
+// - «si-seguidos» (nevera): hasta dos días después, que es el circuito
+//   domingo → martes. Pasado ese plazo vuelve a contar como cocinado nuevo.
+// - «si-congelado»: cualquier hueco posterior de la semana (p. ej. lote
+//   del sábado y congelado del miércoles), también con varios restos
+//   (croquetas, relleno de empanadillas).
+// No depende de reutilizable_de guardado: vale igual si el menú se puso a
+// mano, lo generó la app o vino de la hoja sin el vínculo. Devuelve
+// { claveHuecoReutilizado: claveHuecoOrigen }.
+function vinculosReutilizados(menu, recetas) {
+  const porId = {};
+  (recetas || []).forEach(r => { porId[r.id] = r; });
+  const vinculos = {};
+  const origenPorReceta = {}; // receta_id -> { clave, diaIdx }
+  DIAS_COMENSALES.forEach((dia, diaIdx) => ['comida', 'cena'].forEach(turno => {
+    const clave = dia + '_' + turno;
+    const slot = menu && menu[clave];
+    const receta = slot && slot.receta_id ? porId[slot.receta_id] : null;
+    if (!receta || !receta.reutilizable || receta.reutilizable === 'no') return;
+    const origen = origenPorReceta[receta.id];
+    const encaja = origen && (receta.reutilizable === 'si-congelado' ||
+      diaIdx - origen.diaIdx <= 2);
+    if (encaja) {
+      vinculos[clave] = origen.clave;
+    } else {
+      origenPorReceta[receta.id] = { clave, diaIdx };
+    }
+  }));
+  return vinculos;
+}
+
+// Deja reutilizable_de coherente con los vínculos derivados, para que el
+// distintivo en pantalla y el guardado en la hoja digan lo mismo que la
+// compra. Crear o romper el vínculo es automático al cambiar un hueco.
+function normalizarVinculosMenu(menu, recetas) {
+  if (!menu || !(recetas || []).length) return {};
+  const vinculos = vinculosReutilizados(menu, recetas);
+  Object.entries(menu).forEach(([clave, slot]) => {
+    if (slot && slot.receta_id) slot.reutilizable_de = vinculos[clave] || null;
+  });
+  return vinculos;
+}
 
 function comensalesDefecto(dia, turno) {
   if (dia === 'Sábado' || dia === 'Domingo' || turno === 'cena') return 4;
@@ -3640,7 +3673,7 @@ function redondearCantidadCompra(cantidad, unidad, haciaArriba) {
 
 // Necesidades de compra escaladas a partir del menú.
 // Devuelve [{ nombre, cantidad, cantidadExacta, unidad, detalle }]
-// con detalle por hueco de cocina: { receta, hueco, raciones, cantidad }.
+// con detalle por hueco de cocina: { receta, hueco, raciones, base, cantidad }.
 function calcularNecesidadesCompra(menu, recetas, comensalesSemana) {
   const porId = {};
   (recetas || []).forEach(r => { porId[r.id] = r; });
@@ -3656,18 +3689,19 @@ function calcularNecesidadesCompra(menu, recetas, comensalesSemana) {
   const porClave = {};
   huecos.forEach(h => { porClave[h.clave] = h; });
 
-  // Origen de cada hueco reutilizado: el hueco donde se cocina.
-  // Sin origen en el menú, el propio hueco cuenta una vez.
+  // Origen de cada hueco reutilizado: el hueco donde se cocina, derivado
+  // de las repeticiones de la semana (también puestas a mano). Sin origen
+  // anterior en el menú, el propio hueco cuenta una vez.
+  const vinculos = vinculosReutilizados(menu, recetas);
   function origenDe(h) {
-    if (h.slot.reutilizable_de) {
-      const origen = porClave[h.slot.reutilizable_de];
-      if (origen && origen !== h && origen.receta.id === h.receta.id) return origen;
-      return h;
-    }
-    // Miércoles de congelado: si la receta se cocina en otro
-    // hueco de la semana, ese es su origen y no se compra otra vez.
+    const origen = vinculos[h.clave] ? porClave[vinculos[h.clave]] : null;
+    if (origen && origen !== h) return origen;
+    // Miércoles de congelado con receta no marcada reutilizable: si ya se
+    // cocina antes en la semana, ese es su origen y no se compra otra vez.
     if (h.dia === 'Miércoles' && h.turno === 'comida') {
-      const otro = huecos.find(o => o !== h && o.receta.id === h.receta.id && !o.slot.reutilizable_de);
+      const otro = huecos.find(o => o !== h && o.receta.id === h.receta.id &&
+        DIAS_COMENSALES.indexOf(o.dia) < DIAS_COMENSALES.indexOf(h.dia) &&
+        !vinculos[o.clave]);
       if (otro) return otro;
     }
     return h;
@@ -3686,7 +3720,8 @@ function calcularNecesidadesCompra(menu, recetas, comensalesSemana) {
   huecos.forEach(h => {
     const raciones = racionesPorOrigen[h.clave];
     if (!raciones) return; // hueco reutilizado: ya contado en su origen
-    const factor = raciones / COMENSALES_BASE_RECETA;
+    const base = baseRacionesReceta(h.receta);
+    const factor = raciones / base;
     (h.receta.ingredientes || []).forEach(ing => {
       const cantidad = (parseFloat(ing.cantidad) || 0) * factor;
       if (cantidad <= 0) return;
@@ -3700,6 +3735,7 @@ function calcularNecesidadesCompra(menu, recetas, comensalesSemana) {
         receta: h.receta.nombre,
         hueco: h.dia + ' ' + h.turno,
         raciones,
+        base,
         cantidad: Math.round(cantidad * 100) / 100,
       });
     });
@@ -3796,9 +3832,9 @@ function renderListaCompra() {
     html += `<ul class="shopping-list">`;
     hayQueComprar.forEach((item, i) => {
       const idx = state.listaCompra.indexOf(item);
-      const detalle = (item.detalle && (item.detalle.length > 1 || item.detalle[0].raciones !== COMENSALES_BASE_RECETA))
+      const detalle = (item.detalle && (item.detalle.length > 1 || item.detalle[0].raciones !== item.detalle[0].base))
         ? `<div class="shopping-detalle">${item.detalle.map(d =>
-            `${escHtmlCole(d.receta)} · ${d.hueco} 👥${d.raciones}: ${formatCantidad(d.cantidad)} ${item.unidad}`).join('<br>')}</div>`
+            `${escHtmlCole(d.receta)} · ${d.hueco} 👥${d.raciones}/${d.base}: ${formatCantidad(d.cantidad)} ${item.unidad}`).join('<br>')}</div>`
         : '';
       html += `
         <li class="shopping-item ${item.comprado ? 'checked' : ''}">
@@ -4019,6 +4055,7 @@ async function syncAllToSheets() {
 }
 
 function terminarCarga() {
+  normalizarVinculosMenu(state.menu, state.recetas);
   state.cargando = false;
   renderRecetas(); renderStock(); renderMenuGrid();
   generarListaCompra();
