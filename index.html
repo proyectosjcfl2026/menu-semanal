@@ -2485,6 +2485,13 @@ const ETIQUETAS_FASE2 = {
   "Hamburguesa": "#carne #cena-rapida"
 };
 
+// Tiempos que faltaban en la ficha; solo se ponen si el campo está vacío.
+// Shawarma se queda sin tiempo de momento.
+const TIEMPOS_FASE2 = {
+  "Hamburguesa de merluza": 30,
+  "Garbanzos a la crema": 35
+};
+
 function normalizarTextoFase2(texto) {
   return String(texto || '')
     .normalize('NFD')
@@ -2497,7 +2504,7 @@ function normalizarTextoFase2(texto) {
 function aplicarImportacionFase2(recetasActuales, stockActual) {
   const recetas = JSON.parse(JSON.stringify(recetasActuales || []));
   const stock = JSON.parse(JSON.stringify(stockActual || []));
-  const resumen = { nuevas: 0, yaExistian: 0, correcciones: 0, ingredientesShawarma: 0, instrucciones: 0, etiquetas: 0, reutilizable: 0, altasStock: 0 };
+  const resumen = { nuevas: 0, yaExistian: 0, correcciones: 0, ingredientesShawarma: 0, instrucciones: 0, etiquetas: 0, reutilizable: 0, tiempos: 0, altasStock: 0 };
   const buscarReceta = nombre => recetas.find(r => normalizarTextoFase2(r.nombre) === normalizarTextoFase2(nombre));
   const recetasTocadas = [];
 
@@ -2570,6 +2577,15 @@ function aplicarImportacionFase2(recetasActuales, stockActual) {
     }
   }
 
+  // Tiempos que faltaban, solo si el campo está vacío.
+  Object.entries(TIEMPOS_FASE2).forEach(([nombre, tiempo]) => {
+    const receta = buscarReceta(nombre);
+    if (!receta) return;
+    if (parseFloat(receta.tiempo)) return;
+    receta.tiempo = tiempo;
+    resumen.tiempos++;
+  });
+
   // Etiquetas de las recetas actuales, en una línea al final de las notas.
   Object.entries(ETIQUETAS_FASE2).forEach(([nombre, etiquetas]) => {
     const receta = buscarReceta(nombre);
@@ -2629,6 +2645,7 @@ async function importarRecetasFase2() {
     '• Correcciones en Tortilla de patata, Salmón al horno y Shawarma\n' +
     '• Instrucciones de elaboración en las recetas que no las tienen\n' +
     '• Etiquetas para el generador en las recetas actuales\n' +
+    '• Tiempos que faltaban en Hamburguesa de merluza (30 min) y Garbanzos a la crema (35 min), solo si están vacíos\n' +
     '• Altas en stock de los ingredientes nuevos que falten\n\n' +
     'Si ya se importó antes, no se duplicará nada. ¿Seguir?'
   );
@@ -2641,7 +2658,7 @@ async function importarRecetasFase2() {
 
   const resultado = aplicarImportacionFase2(state.recetas, state.stock);
   const r = resultado.resumen;
-  if (!r.nuevas && !r.correcciones && !r.instrucciones && !r.etiquetas && !r.reutilizable && !r.altasStock) {
+  if (!r.nuevas && !r.correcciones && !r.instrucciones && !r.etiquetas && !r.reutilizable && !r.tiempos && !r.altasStock) {
     showToast('La importación de la fase 2 ya estaba aplicada');
     return;
   }
