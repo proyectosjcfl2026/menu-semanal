@@ -586,7 +586,7 @@
       <div class="flex items-center justify-between flex-wrap gap-8 mb-16">
         <div class="card-title" style="margin-bottom:0">📅 Menú de la semana</div>
         <div class="flex gap-8 flex-wrap">
-          <button class="btn btn-gold" onclick="generarMenuAleatorio()">🎲 Generar aleatorio</button>
+          <button class="btn btn-gold" onclick="generarMenuAleatorio()">🎲 Generar menú</button>
           <button class="btn btn-secondary" onclick="limpiarMenu()">🗑️ Limpiar</button>
           <button class="btn btn-primary" onclick="guardarMenu()">💾 Guardar</button>
         </div>
@@ -595,6 +595,7 @@
         Semana del <strong id="semana-label">—</strong> · Haz clic en cualquier comida/cena para cambiarla. <span style="background:var(--gold);width:8px;height:8px;display:inline-block;border-radius:50%;vertical-align:middle;"></span> = reutilizable
       </p>
       <div class="menu-grid" id="menu-grid"><div class="loading-state" style="grid-column:1/-1">⏳ Cargando tu menú…</div></div>
+      <div id="generador-aviso" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:#fff8e6;border:1px solid var(--gold);font-size:0.85rem;"></div>
     </div>
     <div class="card">
       <div class="card-title">📊 Resumen de la semana</div>
@@ -1183,62 +1184,238 @@ function renderMenuResumen() {
   `;
 }
 
+/* INICIO_GENERADOR_FASE2 */
+// ═══════════════════════════════════════════════════════
+// GENERADOR CON ETIQUETAS (fase 2)
+// Lee las etiquetas #... del campo notas y rellena la semana
+// sábado→viernes según el esqueleto acordado. Es una función pura:
+// solo devuelve el menú propuesto y los huecos relajados; no guarda
+// nada (guardar sigue siendo acción del usuario, con su token).
+// ═══════════════════════════════════════════════════════
+const DIAS_GENERADOR = ['Sábado','Domingo','Lunes','Martes','Miércoles','Jueves','Viernes'];
+const FAMILIAS_PLATO = new Set(['legumbre','pasta','arroz','verdura','crema','carne','pollo','pescado','huevo']);
+
+function etiquetasReceta(receta) {
+  const tags = new Set();
+  const notas = String((receta && receta.notas) || '');
+  for (const m of notas.matchAll(/#([a-záéíóúñ-]+)/gi)) {
+    let tag = m[1].toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    // Alias tolerados para no depender de teclear la etiqueta exacta.
+    if (tag === 'sabado-rapida') tag = 'sabado-rapido';
+    if (tag === 'cena-rapido') tag = 'cena-rapida';
+    if (tag === 'adulto-rapida' || tag === 'adultos-rapido') tag = 'adultos-rapida';
+    tags.add(tag);
+  }
+  // Las recetas nuevas usan «#adultos #rapida» en vez de «#adultos-rapida»,
+  // y «#rapida» a secas para cenas rápidas: se normalizan aquí.
+  if (tags.has('adultos') && tags.has('rapida')) {
+    tags.add('adultos-rapida');
+    tags.delete('rapida');
+  } else if (tags.has('rapida')) {
+    tags.add('cena-rapida');
+  }
+  return tags;
+}
+
+function generarMenuConEtiquetas(recetas, aleatorio = Math.random) {
+  const prep = (recetas || []).map(receta => {
+    const tags = etiquetasReceta(receta);
+    return {
+      receta,
+      tags,
+      familia: [...tags].filter(t => FAMILIAS_PLATO.has(t)),
+      tiempo: parseFloat(receta.tiempo) || null,
+    };
+  });
+  const porId = new Map(prep.map(p => [p.receta.id, p]));
+  const menu = {};
+  const usadas = new Set();
+  const relajados = [];
+
+  const tipoCompatible = (p, turno) =>
+    turno === 'comida' ? p.receta.tipo !== 'cena' : p.receta.tipo !== 'comida';
+
+  // Recetas reservadas a su hueco: no entran en ningún otro.
+  function permitidaEn(p, dia, turno) {
+    if (p.tags.has('comodin-congelado') && !(dia === 'Miércoles' && turno === 'comida')) return false;
+    if (p.tags.has('fija-domingo') && !(dia === 'Domingo' && turno === 'cena')) return false;
+    if (p.tags.has('domingo') && !(dia === 'Domingo' && turno === 'comida')) return false;
+    const huecoAdultos = turno === 'comida' && ['Lunes','Martes','Jueves','Viernes'].includes(dia);
+    if (p.tags.has('adultos-rapida') && !huecoAdultos) return false;
+    return true;
+  }
+
+  function puntuar(p, dia, turno) {
+    let puntos = aleatorio();
+    if (turno === 'cena' && p.familia.length) {
+      const idx = DIAS_GENERADOR.indexOf(dia);
+      // Variar la familia entre cenas consecutivas cuando haya alternativas:
+      // la penalización supera el azar (0-1), así que solo se repite
+      // familia si no queda otra candidata en el nivel.
+      for (const vecino of [idx - 1, idx + 1]) {
+        const slot = vecino >= 0 && vecino < DIAS_GENERADOR.length
+          ? menu[`${DIAS_GENERADOR[vecino]}_cena`] : null;
+        const otra = slot && porId.get(slot.receta_id);
+        if (otra && otra.familia.some(f => p.familia.includes(f))) puntos -= 2;
+      }
+      const comida = menu[`${dia}_comida`];
+      const otraComida = comida && porId.get(comida.receta_id);
+      if (otraComida && otraComida.familia.some(f => p.familia.includes(f))) puntos -= 0.5;
+    }
+    return puntos;
+  }
+
+  // niveles: [{motivo, filtro}] de más estricto a más relajado. Se usa el
+  // primer nivel con candidatas; si no es el primero, el hueco se avisa.
+  function elegir(dia, turno, niveles) {
+    const key = `${dia}_${turno}`;
+    for (let i = 0; i < niveles.length; i++) {
+      const pool = prep.filter(p =>
+        !usadas.has(p.receta.id) && tipoCompatible(p, turno) &&
+        permitidaEn(p, dia, turno) && niveles[i].filtro(p));
+      if (!pool.length) continue;
+      pool.sort((a, b) => puntuar(b, dia, turno) - puntuar(a, dia, turno));
+      const elegida = pool[0];
+      usadas.add(elegida.receta.id);
+      menu[key] = { receta_id: elegida.receta.id, reutilizable_de: null };
+      if (i > 0) relajados.push({ dia, turno, motivo: niveles[i].motivo });
+      return elegida;
+    }
+    // Última red: repetir una receta compatible antes que dejar el hueco
+    // vacío; las recetas sin etiquetas ya entran por tipo en los niveles.
+    const repetibles = prep.filter(p =>
+      tipoCompatible(p, turno) && permitidaEn(p, dia, turno));
+    if (repetibles.length) {
+      repetibles.sort((a, b) => puntuar(b, dia, turno) - puntuar(a, dia, turno));
+      menu[key] = { receta_id: repetibles[0].receta.id, reutilizable_de: null };
+      relajados.push({ dia, turno, motivo: 'se repite receta por falta de alternativas' });
+      return repetibles[0];
+    }
+    relajados.push({ dia, turno, motivo: 'sin recetas compatibles; hueco vacío' });
+    return null;
+  }
+
+  const conTag = (...tags) => p => tags.some(t => p.tags.has(t));
+  const conTags = (...tags) => p => tags.every(t => p.tags.has(t));
+  const tiempoMax = min => p => p.tiempo !== null && p.tiempo <= min;
+  const cualquiera = () => true;
+
+  // 1) Domingo de cuchara y tortilla fija: los huecos más escasos primero.
+  const domingo = elegir('Domingo', 'comida', [
+    { motivo: '', filtro: p => conTags('domingo', 'cuchara')(p) && p.receta.reutilizable === 'si-seguidos' },
+    { motivo: 'sin #domingo #cuchara reutilizable libre: cuchara de domingo sin resto asegurado', filtro: conTags('domingo', 'cuchara') },
+    { motivo: 'sin plato de domingo libre: cuchara reutilizable de nevera', filtro: p => p.tags.has('cuchara') && p.receta.reutilizable === 'si-seguidos' },
+    { motivo: 'sin cuchara libre: comida reutilizable de nevera', filtro: p => p.receta.reutilizable === 'si-seguidos' },
+    { motivo: 'sin reutilizable de nevera libre: cualquier comida', filtro: cualquiera },
+  ]);
+  elegir('Domingo', 'cena', [
+    { motivo: '', filtro: conTag('fija-domingo') },
+    { motivo: 'sin tortilla fija (#fija-domingo): cena de huevo', filtro: conTag('huevo') },
+    { motivo: 'sin cena de huevo libre: cualquier cena', filtro: cualquiera },
+  ]);
+
+  // 2) Martes comida: el resto del domingo, sin contar dos veces la compra.
+  if (domingo) {
+    menu['Martes_comida'] = { receta_id: domingo.receta.id, reutilizable_de: 'Domingo_comida' };
+  } else {
+    elegir('Martes', 'comida', [
+      { motivo: 'sin resto del domingo: comida rápida de adultos', filtro: conTag('adultos-rapida') },
+      { motivo: 'sin resto del domingo ni #adultos-rapida libre: comida de hasta 35 min', filtro: tiempoMax(35) },
+      { motivo: 'sin resto del domingo: cualquier comida', filtro: cualquiera },
+    ]);
+  }
+
+  // 3) Sábado comida rápida (piscina y compra por la mañana).
+  elegir('Sábado', 'comida', [
+    { motivo: '', filtro: conTag('sabado-rapido') },
+    { motivo: 'sin #sabado-rapido libre: arroz o pasta de hasta 60 min', filtro: p => conTag('arroz', 'pasta')(p) && tiempoMax(60)(p) },
+    { motivo: 'sin arroz/pasta rápido libre: comida de hasta 45 min', filtro: tiempoMax(45) },
+    { motivo: 'sin comida rápida libre: cualquier comida', filtro: cualquiera },
+  ]);
+
+  // 4) Comidas rápidas de adultos (lunes, jueves y viernes lectivos).
+  for (const dia of ['Lunes', 'Jueves', 'Viernes']) {
+    elegir(dia, 'comida', [
+      { motivo: '', filtro: conTag('adultos-rapida') },
+      { motivo: 'sin #adultos-rapida libre: comida de hasta 35 min', filtro: tiempoMax(35) },
+      { motivo: 'sin comida corta libre: cualquier comida', filtro: cualquiera },
+    ]);
+  }
+
+  // 5) Miércoles comida sin cocinar: lote/congelado (incluye el tupper).
+  elegir('Miércoles', 'comida', [
+    { motivo: '', filtro: p => conTag('lote', 'congelable', 'comodin-congelado')(p) &&
+        (p.receta.reutilizable === 'si-congelado' || p.tags.has('comodin-congelado')) },
+    { motivo: 'sin lote congelable libre: lote o congelable aunque no conste reutilizable', filtro: conTag('lote', 'congelable', 'comodin-congelado') },
+    { motivo: 'sin lote libre: reutilizable con congelación', filtro: p => p.receta.reutilizable === 'si-congelado' },
+    { motivo: 'sin congelado libre: comida de hasta 20 min', filtro: tiempoMax(20) },
+    { motivo: 'sin opción sin cocinar: cualquier comida', filtro: cualquiera },
+  ]);
+
+  // 6) Cenas rápidas de martes y miércoles (los dos trabajan fuera).
+  for (const dia of ['Martes', 'Miércoles']) {
+    elegir(dia, 'cena', [
+      { motivo: '', filtro: conTag('cena-rapida') },
+      { motivo: 'sin #cena-rapida libre: cena de hasta 30 min', filtro: tiempoMax(30) },
+      { motivo: 'sin cena corta libre: cualquier cena', filtro: cualquiera },
+    ]);
+  }
+
+  // 7) Sábado cena familiar, preferencia por cocinar de más y congelar.
+  elegir('Sábado', 'cena', [
+    { motivo: '', filtro: conTag('lote', 'congelable') },
+    { motivo: 'sin #lote/#congelable libre el sábado noche: cena familiar', filtro: cualquiera },
+  ]);
+
+  // 8) Cenas familiares de lunes, jueves y viernes (la pizza entra cualquier día).
+  for (const dia of ['Lunes', 'Jueves', 'Viernes']) {
+    elegir(dia, 'cena', [{ motivo: '', filtro: cualquiera }]);
+  }
+
+  // Orden de presentación sábado→viernes, comida antes que cena.
+  const ordenado = {};
+  for (const dia of DIAS_GENERADOR) {
+    for (const turno of ['comida', 'cena']) {
+      const key = `${dia}_${turno}`;
+      if (menu[key]) ordenado[key] = menu[key];
+    }
+  }
+  const ordenRelajados = relajados.sort((a, b) =>
+    DIAS_GENERADOR.indexOf(a.dia) - DIAS_GENERADOR.indexOf(b.dia) ||
+    (a.turno === b.turno ? 0 : a.turno === 'comida' ? -1 : 1));
+  return { menu: ordenado, relajados: ordenRelajados };
+}
+/* FIN_GENERADOR_FASE2 */
+
+function mostrarAvisoGenerador(relajados) {
+  const aviso = document.getElementById('generador-aviso');
+  if (!aviso) return;
+  if (!relajados || !relajados.length) {
+    aviso.style.display = 'none';
+    aviso.innerHTML = '';
+    return;
+  }
+  aviso.style.display = 'block';
+  aviso.innerHTML = '⚠️ <strong>Huecos relajados</strong> (no había candidatas con la etiqueta buscada):<br>' +
+    relajados.map(r => `· ${r.dia} ${r.turno}: ${r.motivo}`).join('<br>');
+}
+
 function generarMenuAleatorio() {
   if (state.recetas.length === 0) {
     showToast('Añade recetas primero', 'error');
     return;
   }
   const hayMenu = Object.values(state.menu).some(s => s && s.receta_id);
-  if (hayMenu && !confirm('Esto sustituirá el menú actual por uno aleatorio. ¿Seguir?')) return;
-  const newMenu = {};
-  const usadasEsSemana = {}; // receta_id -> [slots usados]
-
-  DIAS.forEach(dia => {
-    ['comida', 'cena'].forEach(turno => {
-      const key = `${dia}_${turno}`;
-      // Buscar si alguna receta reutilizable ya asignada puede cubrirla
-      let asignada = null;
-
-      // Primero comprobar si hay una receta reutilizable de días seguidos que pueda extenderse
-      for (const [usadaKey, usadaSlot] of Object.entries(newMenu)) {
-        const recetaUsada = state.recetas.find(r => r.id === usadaSlot.receta_id && !usadaSlot.reutilizable_de);
-        if (recetaUsada && recetaUsada.reutilizable !== 'no') {
-          const [diaUsado, turnoUsado] = usadaKey.split('_');
-          const idxDiaUsado = DIAS.indexOf(diaUsado);
-          const idxDia = DIAS.indexOf(dia);
-          const contig = Math.abs(idxDia - idxDiaUsado) === 1 && recetaUsada.reutilizable === 'si-seguidos';
-          const congelado = recetaUsada.reutilizable === 'si-congelado';
-          const yaReutilizada = Object.values(newMenu).some(s => s.reutilizable_de === usadaKey);
-          if (!yaReutilizada && (contig || congelado) && Math.random() < 0.3) {
-            asignada = { receta_id: recetaUsada.id, reutilizable_de: diaUsado + '_' + turnoUsado };
-          }
-        }
-      }
-
-      if (!asignada) {
-        // Filtrar recetas válidas para este turno
-        const validas = state.recetas.filter(r => {
-          if (turno === 'comida' && r.tipo === 'cena') return false;
-          if (turno === 'cena' && r.tipo === 'comida') return false;
-          return true;
-        });
-        if (validas.length === 0) return;
-        // Evitar repetir en la misma semana (si hay suficientes recetas)
-        const noUsadas = validas.filter(r => !Object.values(newMenu).some(s => s.receta_id === r.id && !s.reutilizable_de));
-        const pool = noUsadas.length >= 3 ? noUsadas : validas;
-        const elegida = pool[Math.floor(Math.random() * pool.length)];
-        asignada = { receta_id: elegida.id, reutilizable_de: null };
-      }
-
-      newMenu[key] = asignada;
-    });
-  });
-
-  state.menu = newMenu;
+  if (hayMenu && !confirm('Esto sustituirá el menú actual por uno generado con tus etiquetas y el esqueleto semanal. ¿Seguir?')) return;
+  const { menu, relajados } = generarMenuConEtiquetas(state.recetas);
+  state.menu = menu;
   marcarCambios();
   renderMenuGrid();
   generarListaCompra();
-  showToast('¡Menú generado! Puedes ajustarlo manualmente.', 'success');
+  mostrarAvisoGenerador(relajados);
+  showToast(relajados.length
+    ? `Menú generado con ${relajados.length} hueco(s) relajado(s). Puedes ajustarlo manualmente.`
+    : '¡Menú generado! Puedes ajustarlo manualmente.', 'success');
 }
 
 function limpiarMenu() {
@@ -1247,6 +1424,7 @@ function limpiarMenu() {
   marcarCambios();
   renderMenuGrid();
   generarListaCompra();
+  mostrarAvisoGenerador([]);
   showToast('Menú limpiado');
 }
 
