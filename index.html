@@ -607,7 +607,10 @@
     <div class="card">
       <div class="flex items-center justify-between flex-wrap gap-8 mb-16">
         <div class="card-title" style="margin-bottom:0">📖 Mis recetas</div>
-        <button class="btn btn-primary" onclick="abrirModalReceta()">➕ Nueva receta</button>
+        <div class="flex gap-8 flex-wrap">
+          <button class="btn btn-secondary" onclick="importarRecetasFase2()">📥 Añadir recetas fase 2</button>
+          <button class="btn btn-primary" onclick="abrirModalReceta()">➕ Nueva receta</button>
+        </div>
       </div>
       <div id="recetas-lista" class="recipe-list">
         <div class="empty-state">
@@ -1519,6 +1522,1173 @@ function eliminarReceta(id) {
   renderMenuGrid();
   generarListaCompra();
   showToast('Receta eliminada');
+}
+
+
+// ═══════════════════════════════════════════════════════
+// IMPORTACIÓN FASE 2: RECETAS, CORRECCIONES E INSTRUCCIONES
+// ═══════════════════════════════════════════════════════
+/* INICIO_IMPORTACION_FASE2 */
+const RECETAS_FASE2 = [
+  {
+    "nombre": "Alubias blancas con verduras y lacón",
+    "tipo": "comida",
+    "reutilizable": "si-seguidos",
+    "tiempo": 120,
+    "notas": "#cuchara #legumbre #domingo\nElaboración: Remoja las alubias la noche anterior. Cuece con lacón y chorizo a fuego lento; añade el sofrito de cebolla, ajo, zanahoria, pimiento y tomate con pimentón y deja reposar.",
+    "ingredientes": [
+      {
+        "nombre": "Alubias blancas",
+        "cantidad": 500,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Zanahoria",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pimiento congelado",
+        "cantidad": 1,
+        "unidad": "puñados"
+      },
+      {
+        "nombre": "Tomate",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Lacón",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Chorizo",
+        "cantidad": 0.33,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pimentón",
+        "cantidad": 1,
+        "unidad": "al gusto"
+      }
+    ]
+  },
+  {
+    "nombre": "Cocido de garbanzos con pollo",
+    "tipo": "comida",
+    "reutilizable": "si-seguidos",
+    "tiempo": 150,
+    "notas": "#cuchara #legumbre #domingo\nElaboración: Remoja los garbanzos. Cuece con el lacón; a mitad añade pollo, patata, zanahoria y cebolla. Sirve el caldo con fideos si apetece y el resto junto.",
+    "ingredientes": [
+      {
+        "nombre": "Garbanzos",
+        "cantidad": 500,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Contramuslos de pollo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Patata",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Zanahoria",
+        "cantidad": 3,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Lacón",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Caldo",
+        "cantidad": 1000,
+        "unidad": "ml"
+      }
+    ]
+  },
+  {
+    "nombre": "Patatas guisadas con contramuslos",
+    "tipo": "comida",
+    "reutilizable": "si-seguidos",
+    "tiempo": 90,
+    "notas": "#cuchara #pollo #domingo\nElaboración: Dora el pollo y retíralo. Sofríe cebolla, ajo y pimiento con pimentón; añade tomate, patatas chascadas, caldo y el pollo, y guisa hasta que la patata esté tierna.",
+    "ingredientes": [
+      {
+        "nombre": "Patata",
+        "cantidad": 6,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Contramuslos de pollo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pimiento congelado",
+        "cantidad": 1,
+        "unidad": "puñados"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Caldo",
+        "cantidad": 500,
+        "unidad": "ml"
+      },
+      {
+        "nombre": "Pimentón",
+        "cantidad": 1,
+        "unidad": "al gusto"
+      }
+    ]
+  },
+  {
+    "nombre": "Arroz caldoso de pollo y verduras",
+    "tipo": "comida",
+    "reutilizable": "si-seguidos",
+    "tiempo": 60,
+    "notas": "#cuchara #arroz #domingo — el resto del martes, con un poco de caldo al recalentar.\nElaboración: Sofríe cebolla, ajo y tomate; añade pollo, menestra, pimentón, arroz y caldo caliente. Cuece removiendo de vez en cuando y sirve caldoso, sin dejarlo reposar mucho.",
+    "ingredientes": [
+      {
+        "nombre": "Arroz",
+        "cantidad": 300,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Contramuslos de pollo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Menestra de verdura",
+        "cantidad": 250,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Caldo",
+        "cantidad": 1200,
+        "unidad": "ml"
+      },
+      {
+        "nombre": "Pimentón",
+        "cantidad": 1,
+        "unidad": "al gusto"
+      }
+    ]
+  },
+  {
+    "nombre": "Macarrones con pollo y espinacas",
+    "tipo": "comida",
+    "reutilizable": "no",
+    "tiempo": 40,
+    "notas": "#pasta #sabado-rapido\nElaboración: Cuece la pasta. Saltea pollo en tiras con cebolla y ajo; añade espinacas hasta que bajen, queso crema con un poco de agua de cocción y mezcla con los macarrones y queso rallado.",
+    "ingredientes": [
+      {
+        "nombre": "Macarrones de colores",
+        "cantidad": 500,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Pechuga de pollo",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Espinaca",
+        "cantidad": 200,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Queso crema",
+        "cantidad": 100,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Queso rallado",
+        "cantidad": 1,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Arroz con pollo y guisantes",
+    "tipo": "comida",
+    "reutilizable": "no",
+    "tiempo": 50,
+    "notas": "#arroz #sabado-rapido\nElaboración: Sofríe cebolla, ajo y pimiento; dora el pollo, añade tomate, arroz, guisantes y caldo caliente. Cuece y deja reposar tapado unos minutos.",
+    "ingredientes": [
+      {
+        "nombre": "Arroz",
+        "cantidad": 350,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Contramuslos de pollo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de guisantes",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pimiento congelado",
+        "cantidad": 1,
+        "unidad": "puñados"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Caldo",
+        "cantidad": 700,
+        "unidad": "ml"
+      }
+    ]
+  },
+  {
+    "nombre": "Fideuá de calamares y gambas",
+    "tipo": "comida",
+    "reutilizable": "no",
+    "tiempo": 45,
+    "notas": "#pasta #pescado #sabado-rapido\nElaboración: Sofríe cebolla, ajo y tomate con pimentón; añade calamares, fideos y caldo caliente. Cuando casi esté, coloca las gambas por encima y deja reposar.",
+    "ingredientes": [
+      {
+        "nombre": "Fideos de fideuá",
+        "cantidad": 400,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Calamares",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Gambas",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Caldo",
+        "cantidad": 900,
+        "unidad": "ml"
+      },
+      {
+        "nombre": "Pimentón",
+        "cantidad": 1,
+        "unidad": "al gusto"
+      }
+    ]
+  },
+  {
+    "nombre": "Pasta gratinada con jamón y queso",
+    "tipo": "ambas",
+    "reutilizable": "si-congelado",
+    "tiempo": 50,
+    "notas": "#pasta #sabado-rapido #congelable\nElaboración: Cuece la pasta. Haz una bechamel ligera con mantequilla, harina y leche; mezcla con pasta, jamón y guisantes, cubre de queso y gratina.",
+    "ingredientes": [
+      {
+        "nombre": "Macarrones de colores",
+        "cantidad": 500,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Taquitos de jamón",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Leche",
+        "cantidad": 500,
+        "unidad": "ml"
+      },
+      {
+        "nombre": "Harina de garbanzo",
+        "cantidad": 50,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Mantequilla",
+        "cantidad": 0.25,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Queso rallado",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de guisantes",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Ensalada de garbanzos con bonito y huevo",
+    "tipo": "comida",
+    "reutilizable": "no",
+    "tiempo": 20,
+    "notas": "#legumbre #adultos #rapida\nElaboración: Escurre y enjuaga los garbanzos. Mezcla con bonito, huevo cocido, pepino, tomate, cebolla y aceitunas; aliña con aceite, limón y sal.",
+    "ingredientes": [
+      {
+        "nombre": "Tarro de garbanzos",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote bonito pequeño",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Huevo",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pepino",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Tomate",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Aceitunas",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Limón",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Salteado de pollo con menestra",
+    "tipo": "ambas",
+    "reutilizable": "no",
+    "tiempo": 30,
+    "notas": "#pollo #verdura #adultos #rapida\nElaboración: Saltea el pollo en tiras hasta dorar; añade cebolla, ajo, pimiento y menestra con un poco de caldo y cocina hasta que la verdura esté tierna pero entera.",
+    "ingredientes": [
+      {
+        "nombre": "Pechuga de pollo",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Menestra de verdura",
+        "cantidad": 400,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pimiento congelado",
+        "cantidad": 1,
+        "unidad": "puñados"
+      },
+      {
+        "nombre": "Caldo",
+        "cantidad": 100,
+        "unidad": "ml"
+      }
+    ]
+  },
+  {
+    "nombre": "Revuelto de espinacas con taquitos de jamón",
+    "tipo": "ambas",
+    "reutilizable": "no",
+    "tiempo": 20,
+    "notas": "#huevo #verdura #adultos #rapida\nElaboración: Dora las patatas en dados. Saltea ajo, jamón y espinacas; añade los huevos batidos y remueve a fuego suave hasta que cuajen cremosos. Sirve sobre las patatas.",
+    "ingredientes": [
+      {
+        "nombre": "Huevo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Espinaca",
+        "cantidad": 300,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Taquitos de jamón",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Patata",
+        "cantidad": 2,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Ensalada de patata con caballa",
+    "tipo": "comida",
+    "reutilizable": "si-seguidos",
+    "tiempo": 35,
+    "notas": "#pescado #adultos\nElaboración: Cuece patatas y huevos; trocea y mezcla con caballa, pepino, cebolla y aceitunas. Aliña con salsa de yogur y limón y enfría un poco.",
+    "ingredientes": [
+      {
+        "nombre": "Patata",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Lata de caballa",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Huevo",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pepino",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Aceitunas",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Salsa de yogur",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Limón",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Lasaña de carne y espinacas",
+    "tipo": "ambas",
+    "reutilizable": "si-congelado",
+    "tiempo": 120,
+    "notas": "#pasta #carne #congelable #lote\nElaboración: Haz la boloñesa con cebolla, ajo, carne, tomate y espinacas. Monta capas de placas, boloñesa y bechamel; termina con queso rallado y hornea hasta dorar. Congela en porciones.",
+    "ingredientes": [
+      {
+        "nombre": "Placas de lasaña",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Carne picada",
+        "cantidad": 800,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Espinaca",
+        "cantidad": 300,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Leche",
+        "cantidad": 700,
+        "unidad": "ml"
+      },
+      {
+        "nombre": "Harina de garbanzo",
+        "cantidad": 70,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Mantequilla",
+        "cantidad": 0.25,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Queso rallado",
+        "cantidad": 1,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Pollo al curry suave con arroz",
+    "tipo": "ambas",
+    "reutilizable": "si-congelado",
+    "tiempo": 60,
+    "notas": "#pollo #arroz #congelable #lote — curry suave, pensado para niños.\nElaboración: Sofríe cebolla y ajo; dora el pollo, añade curry, tomate, leche y menestra y guisa a fuego suave. Sirve con arroz blanco. Curry suave, pensado para los niños; ajustar la cantidad.",
+    "ingredientes": [
+      {
+        "nombre": "Contramuslos de pollo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Leche",
+        "cantidad": 200,
+        "unidad": "ml"
+      },
+      {
+        "nombre": "Curry",
+        "cantidad": 1,
+        "unidad": "al gusto"
+      },
+      {
+        "nombre": "Arroz",
+        "cantidad": 250,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Menestra de verdura",
+        "cantidad": 200,
+        "unidad": "g"
+      }
+    ]
+  },
+  {
+    "nombre": "Pisto con huevo",
+    "tipo": "cena",
+    "reutilizable": "si-congelado",
+    "tiempo": 50,
+    "notas": "#verdura #huevo #congelable — el pisto se congela; el huevo se hace al momento.\nElaboración: Sofríe cebolla, ajo, pimiento y calabacín por tandas; junta con el tomate y cocina hasta que espese. Sirve con patatas en dados y huevo frito o a la plancha por encima.",
+    "ingredientes": [
+      {
+        "nombre": "Calabacín",
+        "cantidad": 2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pimiento congelado",
+        "cantidad": 2,
+        "unidad": "puñados"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Huevo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Patata",
+        "cantidad": 2,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Bacalao con tomate y pimiento",
+    "tipo": "cena",
+    "reutilizable": "no",
+    "tiempo": 40,
+    "notas": "#pescado\nElaboración: Haz la salsa sofriendo cebolla, ajo y pimiento con el tomate. Añade las patatas en rodajas y, cuando casi estén, el bacalao; cocina tapado unos minutos.",
+    "ingredientes": [
+      {
+        "nombre": "Bacalao",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Bote de tomate",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Pimiento congelado",
+        "cantidad": 1,
+        "unidad": "puñados"
+      },
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Patata",
+        "cantidad": 4,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Menestra salteada con jamón y huevo",
+    "tipo": "cena",
+    "reutilizable": "no",
+    "tiempo": 30,
+    "notas": "#verdura #huevo #rapida\nElaboración: Saltea ajo, taquitos de jamón y menestra hasta que la verdura esté tierna. Sirve con patatas en dados y huevo a la plancha por encima.",
+    "ingredientes": [
+      {
+        "nombre": "Menestra de verdura",
+        "cantidad": 600,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Taquitos de jamón",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Huevo",
+        "cantidad": 4,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Patata",
+        "cantidad": 2,
+        "unidad": "unidades"
+      }
+    ]
+  },
+  {
+    "nombre": "Potaje de berzas",
+    "tipo": "comida",
+    "reutilizable": "si-seguidos",
+    "tiempo": 120,
+    "notas": "#cuchara #verdura #domingo\nElaboración: Cuece las berzas troceadas con el lacón y el chorizo a fuego lento; añade el sofrito de cebolla y ajo con pimentón y deja que el caldo tome cuerpo antes de servir.",
+    "ingredientes": [
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Berzas",
+        "cantidad": 500,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Pimentón",
+        "cantidad": 1,
+        "unidad": "al gusto"
+      },
+      {
+        "nombre": "Lacón",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Chorizo",
+        "cantidad": 0.33,
+        "unidad": "unidades"
+      }
+    ]
+  }
+];
+
+const INSTRUCCIONES_FASE2 = {
+  "Lentejas": "Pon las lentejas con el lacón y el chorizo en agua fría. Sofríe cebolla, ajo, pimiento, zanahoria y tomate; añade pimentón fuera del fuego y junta todo. Cuece a fuego lento hasta que estén tiernas y ajusta de sal al final.",
+  "Fabada": "Remoja las fabas la noche anterior. Cuece con lacón y chorizo a fuego muy lento, espumando al principio. Añade el sofrito de cebolla y ajo con pimentón a mitad de cocción y deja reposar antes de servir.",
+  "Garbanzos con espinacas": "Cuece los garbanzos con lacón y chorizo. Sofríe cebolla, ajo, zanahoria, pimiento y tomate con pimentón, junta con los garbanzos y añade las espinacas al final, hasta que se ablanden.",
+  "Macarrones con tomate": "Cuece los macarrones y reserva un poco del agua. Sofríe cebolla y ajo, añade el tomate y el bonito desmigado y mezcla con la pasta y un chorro del agua de cocción.",
+  "Tortilla de patata": "Fríe patata y cebolla a fuego medio hasta que estén blandas; escurre, mezcla con el huevo batido y cuaja la tortilla por los dos lados. Sirve con ensalada de lechuga, tomate y cebolla.",
+  "Albóndigas": "Mezcla carne, huevo, pan rallado, harina y ajo; forma las bolas y dóralas. Guísalas en la salsa de cebolla, pimiento, tomate, caldo y menestra hasta que estén hechas. Congelan bien en su salsa.",
+  "Puré de calabacín": "Rehoga cebolla, ajo, calabacín, patata y zanahoria; cubre con agua o caldo y cuece hasta ablandar. Tritura y sirve con los taquitos de jamón y el pollo cocido desmigado por encima.",
+  "Filetes de pollo": "Empana los filetes con harina, huevo y pan rallado y fríelos hasta dorar. Sirve con patatas fritas y ensalada.",
+  "Empanadillas": "Sofríe cebolla, ajo, carne y espinacas; añade el tomate y deja enfriar el relleno. Con 1 kg de carne salen tres días: congela el relleno en tres porciones. Cada día, rellena las obleas, sella los bordes y hornea o fríe hasta dorar.",
+  "Croquetas de jamón": "Haz una bechamel espesa con mantequilla, harina y leche; añade el jamón y deja enfriar la masa. Forma las croquetas, pásalas por huevo y pan rallado y fríelas o congélalas ya empanadas.",
+  "Pizza casera": "Extiende tomate sobre las masas, reparte jamón, aceitunas y quesos y hornea a temperatura alta hasta que la masa esté crujiente y el queso fundido.",
+  "Arroz": "Sofríe ajo, pimiento y tomate; añade calamares, gambas, mejillones y almejas, el arroz y el caldo caliente. Cuece sin remover y deja reposar tapado unos minutos.",
+  "Salmón al horno": "Hornea los lomos con pimiento y ajo molido hasta que se separen en lascas. Sirve con arroz blanco.",
+  "Merluza en salsa": "Sofríe cebolla, ajo y pimiento; añade tomate, caldo y menestra y cuece la verdura. Incorpora la merluza al final y cocina tapada a fuego suave unos minutos.",
+  "Pollo guisado": "Dora los contramuslos y retíralos. Sofríe cebolla, ajo y pimiento; añade tomate, caldo y menestra, vuelve a poner el pollo y guisa hasta que esté tierno.",
+  "Fréjoles con jamón": "Cuece los fréjoles hasta que estén tiernos y escúrrelos. Saltéalos con cebolla y taquitos de jamón y sirve con huevo cocido o a la plancha por encima.",
+  "Ensaladilla rusa": "Cuece patata, zanahoria y huevos; trocea y mezcla con bonito, guisantes, pimiento y aceitunas. Aliña con mayonesa y enfría antes de servir.",
+  "Ensalada de pasta": "Cuece la pasta y enfríala. Mezcla con caballa, queso feta, tomate cherry y pepino, y aliña con la salsa de yogur.",
+  "Huevos con patatas": "Fríe las patatas y haz los huevos fritos o revueltos al gusto. Sirve junto, con sal.",
+  "Tupper": "Descongela en la nevera desde la noche anterior y recalienta bien antes de servir.",
+  "Espaguetis": "Cuece los espaguetis y reserva agua de cocción. Sofríe cebolla y ajo, añade tomate y bonito y mezcla con la pasta.",
+  "Nuggets de pollo y espinacas": "Tritura pollo, espinacas y queso crema; forma los nuggets, pásalos por huevo, harina y pan rallado y hornea o fríe hasta dorar.",
+  "Perrito de pollo": "Tritura el pollo con queso, cebolla, remolacha y especias; forma salchichas, cocínalas a la plancha y sirve en el pan de perrito.",
+  "Potaje de fréjoles": "Cuece los fréjoles con lacón y chorizo a fuego lento. Añade el sofrito de cebolla y ajo con pimentón y deja que el caldo espese antes de servir.",
+  "Hamburguesa de pollo y bacon": "Tritura pollo y bacon con huevo, ajo y pan rallado; forma las hamburguesas y hazlas a la plancha. Sirve en pan con lechuga, tomate, cebolla y patatas fritas.",
+  "Hamburguesa": "Haz las hamburguesas a la plancha y sirve en pan con lechuga, tomate y pepinillo, con patatas fritas."
+};
+
+const INGREDIENTES_SHAWARMA_FASE2 = [
+  {
+    "nombre": "Yogur griego",
+    "cantidad": 2,
+    "unidad": "unidades"
+  },
+  {
+    "nombre": "Aceite de oliva",
+    "cantidad": 3,
+    "unidad": "tbsp"
+  },
+  {
+    "nombre": "Comino molido",
+    "cantidad": 1,
+    "unidad": "al gusto"
+  },
+  {
+    "nombre": "Pimentón",
+    "cantidad": 1,
+    "unidad": "al gusto"
+  },
+  {
+    "nombre": "Cúrcuma",
+    "cantidad": 1,
+    "unidad": "al gusto"
+  },
+  {
+    "nombre": "Cilantro molido",
+    "cantidad": 1,
+    "unidad": "al gusto"
+  },
+  {
+    "nombre": "Ajo molido",
+    "cantidad": 1,
+    "unidad": "puñados"
+  },
+  {
+    "nombre": "Canela",
+    "cantidad": 1,
+    "unidad": "al gusto"
+  },
+  {
+    "nombre": "Pimienta molida",
+    "cantidad": 1,
+    "unidad": "al gusto"
+  },
+  {
+    "nombre": "Lechuga",
+    "cantidad": 1,
+    "unidad": "unidades"
+  },
+  {
+    "nombre": "Tomate",
+    "cantidad": 2,
+    "unidad": "unidades"
+  },
+  {
+    "nombre": "Cebolla morada",
+    "cantidad": 1,
+    "unidad": "unidades"
+  },
+  {
+    "nombre": "Ajo",
+    "cantidad": 0.2,
+    "unidad": "unidades"
+  }
+];
+
+const ETIQUETAS_FASE2 = {
+  "Lentejas": "#cuchara #legumbre #domingo",
+  "Fabada": "#cuchara #legumbre #domingo",
+  "Garbanzos con espinacas": "#cuchara #legumbre #verdura #domingo",
+  "Macarrones con tomate": "#pasta #sabado-rapido",
+  "Tortilla de patata": "#huevo #fija-domingo",
+  "Albóndigas": "#carne #lote #congelable",
+  "Puré de calabacín": "#verdura #crema #lote #congelable",
+  "Filetes de pollo": "#pollo #cena-rapida",
+  "Empanadillas": "#carne #verdura #lote #congelable",
+  "Croquetas de jamón": "#carne #lote #congelable",
+  "Pizza casera": "#pasta #cena-rapida",
+  "Arroz": "#arroz #pescado #sabado-rapido",
+  "Salmón al horno": "#pescado #arroz #cena-rapida",
+  "Merluza en salsa": "#pescado #verdura",
+  "Pollo guisado": "#pollo #lote #congelable",
+  "Fréjoles con jamón": "#verdura #huevo",
+  "Ensaladilla rusa": "#pescado #huevo",
+  "Ensalada de pasta": "#pasta #pescado #adultos-rapida",
+  "Huevos con patatas": "#huevo #cena-rapida",
+  "Tupper": "#comodin-congelado",
+  "Espaguetis": "#pasta #sabado-rapido",
+  "Nuggets de pollo y espinacas": "#pollo #verdura #cena-rapida",
+  "Perrito de pollo": "#pollo #cena-rapida",
+  "Merluza en salsa blanca": "#pescado #cena-rapida",
+  "Ensalada de lentejas": "#legumbre #adultos-rapida",
+  "Potaje de fréjoles": "#cuchara #legumbre #domingo",
+  "Hamburguesa de pollo y bacon": "#pollo #carne #cena-rapida",
+  "Hamburguesa de merluza": "#pescado #cena-rapida",
+  "Shawarma": "#pollo",
+  "Garbanzos a la crema": "#legumbre #adultos-rapida",
+  "Hamburguesa": "#carne #cena-rapida"
+};
+
+// Tiempos que faltaban en la ficha; solo se ponen si el campo está vacío.
+// Shawarma se queda sin tiempo de momento.
+const TIEMPOS_FASE2 = {
+  "Hamburguesa de merluza": 30,
+  "Garbanzos a la crema": 35
+};
+
+function normalizarTextoFase2(texto) {
+  return String(texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function aplicarImportacionFase2(recetasActuales, stockActual) {
+  const recetas = JSON.parse(JSON.stringify(recetasActuales || []));
+  const stock = JSON.parse(JSON.stringify(stockActual || []));
+  const resumen = { nuevas: 0, yaExistian: 0, correcciones: 0, ingredientesShawarma: 0, instrucciones: 0, etiquetas: 0, reutilizable: 0, tiempos: 0, altasStock: 0 };
+  const buscarReceta = nombre => recetas.find(r => normalizarTextoFase2(r.nombre) === normalizarTextoFase2(nombre));
+  const recetasTocadas = [];
+
+  // Correcciones en recetas existentes.
+  const tortilla = buscarReceta('Tortilla de patata');
+  if (tortilla) {
+    const cebollas = (tortilla.ingredientes || []).filter(ing => normalizarTextoFase2(ing.nombre) === 'cebolla');
+    if (cebollas.length > 1) {
+      cebollas[0].cantidad = Math.round(cebollas.reduce((total, ing) => total + (parseFloat(ing.cantidad) || 0), 0) * 100) / 100;
+      tortilla.ingredientes = tortilla.ingredientes.filter(ing => normalizarTextoFase2(ing.nombre) !== 'cebolla' || ing === cebollas[0]);
+      resumen.correcciones++;
+      recetasTocadas.push(tortilla);
+    }
+  }
+
+  const salmon = buscarReceta('Salmón al horno');
+  if (salmon) {
+    const ajo = (salmon.ingredientes || []).find(ing => normalizarTextoFase2(ing.nombre) === 'ajo molido');
+    if (ajo && parseFloat(ajo.cantidad) === 5) {
+      ajo.cantidad = 1;
+      resumen.correcciones++;
+      recetasTocadas.push(salmon);
+    }
+  }
+
+  const shawarma = buscarReceta('Shawarma');
+  if (shawarma) {
+    shawarma.ingredientes = shawarma.ingredientes || [];
+    INGREDIENTES_SHAWARMA_FASE2.forEach(ingrediente => {
+      const existe = shawarma.ingredientes.some(ing => normalizarTextoFase2(ing.nombre) === normalizarTextoFase2(ingrediente.nombre));
+      if (!existe) {
+        shawarma.ingredientes.push({ ...ingrediente });
+        resumen.ingredientesShawarma++;
+      }
+    });
+    if (resumen.ingredientesShawarma > 0) {
+      resumen.correcciones++;
+      recetasTocadas.push(shawarma);
+    }
+  }
+
+  // Instrucciones en recetas existentes, conservando sus notas.
+  Object.entries(INSTRUCCIONES_FASE2).forEach(([nombre, instruccion]) => {
+    const receta = buscarReceta(nombre);
+    if (!receta) return;
+    const notas = String(receta.notas || '').trim();
+    const yaTiene = normalizarTextoFase2(notas).includes(normalizarTextoFase2(instruccion).slice(0, 80))
+      || /(^|\n)\s*elaboraci[oó]n\s*:/i.test(notas);
+    if (yaTiene) return;
+    receta.notas = notas ? notas + '\nElaboración: ' + instruccion : 'Elaboración: ' + instruccion;
+    resumen.instrucciones++;
+  });
+
+  // Croquetas y empanadillas se congelan: reutilizable y nota del relleno.
+  ['Croquetas de jamón', 'Empanadillas'].forEach(nombre => {
+    const receta = buscarReceta(nombre);
+    if (receta && receta.reutilizable !== 'si-congelado') {
+      receta.reutilizable = 'si-congelado';
+      resumen.reutilizable++;
+    }
+  });
+  const empanadillas = buscarReceta('Empanadillas');
+  if (empanadillas) {
+    const notaRelleno = 'El relleno se congela en tres porciones; la masa de empanadillas hace falta cada día.';
+    if (!normalizarTextoFase2(empanadillas.notas).includes(normalizarTextoFase2(notaRelleno))) {
+      empanadillas.notas = String(empanadillas.notas || '').trim()
+        ? String(empanadillas.notas).trim() + '\n' + notaRelleno
+        : notaRelleno;
+      resumen.correcciones++;
+    }
+  }
+
+  // Tiempos que faltaban, solo si el campo está vacío.
+  Object.entries(TIEMPOS_FASE2).forEach(([nombre, tiempo]) => {
+    const receta = buscarReceta(nombre);
+    if (!receta) return;
+    if (parseFloat(receta.tiempo)) return;
+    receta.tiempo = tiempo;
+    resumen.tiempos++;
+  });
+
+  // Etiquetas de las recetas actuales, en una línea al final de las notas.
+  Object.entries(ETIQUETAS_FASE2).forEach(([nombre, etiquetas]) => {
+    const receta = buscarReceta(nombre);
+    if (!receta) return;
+    const presentes = new Set((String(receta.notas || '').match(/#[a-z0-9-]+/gi) || []).map(e => e.toLowerCase()));
+    const faltan = etiquetas.split(' ').filter(e => !presentes.has(e.toLowerCase()));
+    if (!faltan.length) return;
+    receta.notas = String(receta.notas || '').trim()
+      ? String(receta.notas).trim() + '\n' + faltan.join(' ')
+      : faltan.join(' ');
+    resumen.etiquetas++;
+  });
+
+  // Recetas nuevas aprobadas, sin duplicar por nombre.
+  RECETAS_FASE2.forEach(recetaNueva => {
+    if (buscarReceta(recetaNueva.nombre)) {
+      resumen.yaExistian++;
+      return;
+    }
+    let id = 'r_fase2_' + normalizarTextoFase2(recetaNueva.nombre).replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+    if (recetas.some(r => r.id === id)) {
+      let sufijo = 2;
+      while (recetas.some(r => r.id === id + '_' + sufijo)) sufijo++;
+      id = id + '_' + sufijo;
+    }
+    const receta = { id, ...JSON.parse(JSON.stringify(recetaNueva)) };
+    recetas.push(receta);
+    recetasTocadas.push(receta);
+    resumen.nuevas++;
+  });
+
+  // Altas en stock de ingredientes que aún no estén, como al guardar una receta.
+  recetasTocadas.forEach(receta => {
+    (receta.ingredientes || []).forEach(ing => {
+      const existe = stock.some(s => normalizarTextoFase2(s.ingrediente) === normalizarTextoFase2(ing.nombre));
+      if (!existe) {
+        stock.push({ ingrediente: ing.nombre, unidad: ing.unidad, cantidad_disponible: 0 });
+        resumen.altasStock++;
+      }
+    });
+  });
+
+  return { recetas, stock, resumen };
+}
+/* FIN_IMPORTACION_FASE2 */
+
+let importandoFase2 = false;
+async function importarRecetasFase2() {
+  if (importandoFase2) return;
+  if (state.cargando) {
+    showToast('Espera a que terminen de cargar tus datos', 'error');
+    return;
+  }
+  const confirmado = confirm(
+    'Se aplicará de una vez la importación de la fase 2:\n\n' +
+    '• 18 recetas nuevas (sin la crema de calabaza; el pollo al curry y el potaje de berzas sí entran)\n' +
+    '• Correcciones en Tortilla de patata, Salmón al horno y Shawarma\n' +
+    '• Instrucciones de elaboración en las recetas que no las tienen\n' +
+    '• Etiquetas para el generador en las recetas actuales\n' +
+    '• Tiempos que faltaban en Hamburguesa de merluza (30 min) y Garbanzos a la crema (35 min), solo si están vacíos\n' +
+    '• Altas en stock de los ingredientes nuevos que falten\n\n' +
+    'Si ya se importó antes, no se duplicará nada. ¿Seguir?'
+  );
+  if (!confirmado) return;
+  if (!state.config.scriptUrl) {
+    showToast('No hay Apps Script configurado: no se ha cambiado nada', 'error');
+    return;
+  }
+  if (!ensureWriteToken()) return;
+
+  const resultado = aplicarImportacionFase2(state.recetas, state.stock);
+  const r = resultado.resumen;
+  if (!r.nuevas && !r.correcciones && !r.instrucciones && !r.etiquetas && !r.reutilizable && !r.tiempos && !r.altasStock) {
+    showToast('La importación de la fase 2 ya estaba aplicada');
+    return;
+  }
+
+  importandoFase2 = true;
+  state.recetas = resultado.recetas;
+  state.stock = resultado.stock;
+  marcarCambios();
+  renderRecetas();
+  renderStock();
+  generarListaCompra();
+  showToast('Guardando la importación en Sheets…');
+  try {
+    const ingredientes = [];
+    state.recetas.forEach(receta => (receta.ingredientes || []).forEach(ing => ingredientes.push({ receta_id: receta.id, ...ing })));
+    const results = await Promise.all([
+      scriptPost('saveRecetas', { recetas: state.recetas }),
+      scriptPost('saveIngredientes', { ingredientes }),
+      scriptPost('saveStock', { stock: state.stock }),
+    ]);
+    if (results.every(Boolean)) {
+      limpiarCambios();
+      showToast(`Fase 2 importada ✓ ${r.nuevas} recetas nuevas, ${r.correcciones} correcciones, ${r.instrucciones} instrucciones y etiquetas en ${r.etiquetas} recetas`, 'success');
+    } else {
+      marcarCambios();
+      showToast('No se pudo guardar todo en Sheets. Los cambios quedan sin guardar; revisa el token y vuelve a intentarlo.', 'error');
+    }
+  } finally {
+    importandoFase2 = false;
+  }
 }
 
 function tipoLabel(t) {
