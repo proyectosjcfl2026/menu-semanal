@@ -575,6 +575,7 @@
   <button class="nav-tab" onclick="showSection('recetas')" id="tab-recetas">📖 Recetas</button>
   <button class="nav-tab" onclick="showSection('stock')" id="tab-stock">📦 Stock</button>
   <button class="nav-tab" onclick="showSection('compra')" id="tab-compra">🛒 Lista Compra</button>
+  <button class="nav-tab" onclick="showSection('cole')" id="tab-cole">🎒 Cole</button>
 </nav>
 
 <!-- MAIN -->
@@ -594,6 +595,11 @@
       <p style="font-size:0.82rem;color:var(--gray-mid);margin-bottom:12px;">
         Semana del <strong id="semana-label">—</strong> · Haz clic en cualquier comida/cena para cambiarla. <span style="background:var(--gold);width:8px;height:8px;display:inline-block;border-radius:50%;vertical-align:middle;"></span> = reutilizable
       </p>
+      <div class="flex items-center gap-8 flex-wrap" style="margin-bottom:12px;font-size:0.85rem;">
+        <label for="semana-sabado" style="margin:0;">Sábado de la semana:</label>
+        <input type="date" id="semana-sabado" style="width:auto;padding:6px 8px;" onchange="cambiarSabadoSemana(this.value)">
+        <span id="cole-semana-info" style="color:var(--gray-mid);"></span>
+      </div>
       <div class="menu-grid" id="menu-grid"><div class="loading-state" style="grid-column:1/-1">⏳ Cargando tu menú…</div></div>
       <div id="generador-aviso" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:#fff8e6;border:1px solid var(--gold);font-size:0.85rem;"></div>
     </div>
@@ -664,6 +670,41 @@
           <button class="btn btn-terracotta btn-primary" onclick="marcarCocinadas()">🍴 Actualizar stock</button>
         </div>
       </div>
+    </div>
+  </section>
+
+  <!-- ── SECCIÓN COLE ── -->
+  <section id="section-cole" class="section">
+    <div class="card">
+      <div class="card-title">🎒 Menú del cole</div>
+      <p style="font-size:0.85rem;color:var(--gray-mid);margin-bottom:12px;">
+        Importa el PDF mensual del cole y el generador evitará repetir en la cena
+        la familia de plato y el ingrediente principal que Carmen y Lucas comieron
+        ese día. Se guarda solo en este navegador: hay que importarlo en cada
+        navegador que lo use. No toca la hoja de Google.
+      </p>
+      <div class="flex items-center gap-8 flex-wrap" style="margin-bottom:12px;font-size:0.85rem;">
+        <label for="cole-mes" style="margin:0;">Mes del menú:</label>
+        <input type="month" id="cole-mes" style="width:auto;padding:6px 8px;">
+        <label class="btn btn-primary" style="cursor:pointer;">
+          📄 Importar PDF
+          <input type="file" id="cole-pdf" accept="application/pdf,.pdf" style="display:none;" onchange="importarMenuColePDF(this)">
+        </label>
+        <button class="btn btn-secondary" onclick="borrarMenuCole()">🗑️ Borrar menú del cole</button>
+      </div>
+      <details style="font-size:0.85rem;margin-bottom:12px;">
+        <summary style="cursor:pointer;">O pega el texto del menú (sin PDF)</summary>
+        <p style="color:var(--gray-mid);margin:8px 0;">
+          Pega las líneas de la tabla de alérgenos, una por plato, con el formato
+          «Basal Semana 1 Lunes Primero Macarrones con tomate».
+        </p>
+        <textarea id="cole-texto" rows="6" placeholder="Basal Semana 1 Lunes Primero ..."></textarea>
+        <div class="btn-group">
+          <button class="btn btn-primary" onclick="importarMenuColeTexto()">Importar texto pegado</button>
+        </div>
+      </details>
+      <div id="cole-estado" style="font-size:0.88rem;color:var(--gray-mid);"></div>
+      <div id="cole-lista" style="margin-top:12px;font-size:0.85rem;"></div>
     </div>
   </section>
 </main>
@@ -923,6 +964,8 @@ let state = {
   listaCompra: [],
   slotActivo: null,
   editandoRecetaId: null,
+  menuCole: null,
+  sabadoSemana: null,
 };
 
 // ═══════════════════════════════════════════════════════
@@ -1017,6 +1060,7 @@ function guardarConfigLocal() {
 // ═══════════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', () => {
   cargarConfigLocal();
+  cargarMenuCole();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -1055,12 +1099,8 @@ function showSection(id) {
 // MENÚ
 // ═══════════════════════════════════════════════════════
 function renderSemanaLabel() {
-  const hoy = new Date();
-  // Calcular el sábado siguiente (o hoy si es sábado)
-  const diaSemana = hoy.getDay(); // 0=dom, 6=sáb
-  const diffSab = diaSemana === 6 ? 0 : (6 - diaSemana);
-  const sabado = new Date(hoy);
-  sabado.setDate(hoy.getDate() + diffSab);
+  // Sábado elegido en el selector (por defecto, el próximo sábado).
+  const sabado = state.sabadoSemana ? fechaDesdeISO(state.sabadoSemana) : proximoSabado();
   const viernes = new Date(sabado);
   viernes.setDate(sabado.getDate() + 6);
   const fmt = d => d.toLocaleDateString('es-ES', { day:'numeric', month:'short' });
@@ -1079,10 +1119,16 @@ function renderMenuGrid() {
     const recetaCena = cenaSlot ? state.recetas.find(r => r.id === cenaSlot.receta_id) : null;
 
     const esFinDe = DIAS_FINDE.includes(i);
+    const fechas = fechasSemana(state.sabadoSemana || fechaISO(proximoSabado()));
+    const fechaDia = fechaDesdeISO(fechas[dia]);
+    const coleDia = menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado()))[dia];
+    const coleHtml = coleDia
+      ? `<div style="font-size:0.68rem;color:var(--gray-mid);margin-top:4px;">🎒 Cole: ${escHtmlCole(coleDia.primero.nombre)} + ${escHtmlCole(coleDia.segundo.nombre)}</div>`
+      : '';
     const col = document.createElement('div');
     col.className = 'menu-day';
     col.innerHTML = `
-      <div class="menu-day-header ${esFinDe ? 'weekend' : ''}">${DIAS_CORTOS[i]}</div>
+      <div class="menu-day-header ${esFinDe ? 'weekend' : ''}">${DIAS_CORTOS[i]} ${fechaDia.getDate()}/${fechaDia.getMonth() + 1}</div>
       <div class="menu-slot" onclick="abrirModalSlot('${dia}','comida')">
   <div class="menu-slot-label">🌞 Comida</div>
 
@@ -1153,6 +1199,7 @@ function renderMenuGrid() {
       </div>
     `
   }
+  ${coleHtml}
 </div>
     `;
     grid.appendChild(col);
@@ -1182,6 +1229,384 @@ function renderMenuResumen() {
     ${reutilizables > 0 ? `<p style="margin-top:10px;font-size:0.82rem;"><span class="reutilizable-badge"></span> ${reutilizables} slots usan una receta reutilizada (menos cocina esta semana 🎉)</p>` : ''}
     ${rellenados === total ? '<p style="margin-top:10px;color:var(--success);font-weight:600;">✅ ¡Menú completo! Puedes generar la lista de la compra.</p>' : ''}
   `;
+}
+
+/* INICIO_MENU_COLE */
+// ═══════════════════════════════════════════════════════
+// MENÚ DEL COLE (fase 2)
+// Importa el menú mensual del cole (PDF o texto pegado), lo guarda
+// solo en este navegador (localStorage, como la Config) y clasifica
+// cada plato en familia e ingrediente principal para que el
+// generador no repita en la cena lo que Carmen y Lucas comieron
+// ese día. No toca la hoja de Google ni Apps Script.
+// El PDF se lee con PDF.js cargado bajo demanda desde CDN solo al
+// importar; la vía de pegar texto no necesita ninguna librería.
+// ═══════════════════════════════════════════════════════
+const MENU_COLE_KEY = 'menu_cole';
+const SEMANA_SABADO_KEY = 'menu_semana_sabado';
+const MESES_COLE = ['enero','febrero','marzo','abril','mayo','junio','julio',
+  'agosto','septiembre','octubre','noviembre','diciembre'];
+const DIAS_COLE = ['Lunes','Martes','Miércoles','Jueves','Viernes'];
+
+function normalizarTextoCole(texto) {
+  return String(texto || '').toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+// Ingrediente principal por palabras clave, en orden de prioridad.
+// Se busca primero en el nombre sin el paréntesis de ingredientes.
+const PRINCIPALES_COLE = [
+  ['lentejas', /lenteja/], ['garbanzos', /garbanzo/],
+  ['alubias', /alubia|judias (blancas|pintas)/],
+  ['pasta', /macarron|espagueti|espirales|fideos|pasta/],
+  ['arroz', /arroz/],
+  ['calabacin', /calabacin/], ['calabaza', /calabaza/],
+  ['zanahoria', /zanahoria/], ['coliflor', /coliflor/],
+  ['judias verdes', /judias verdes|frejoles/],
+  ['espinacas', /espinaca/], ['verdura', /verdura|pisto|menestra|acelga|brocoli/],
+  ['patata', /patata/],
+  ['pollo', /pollo|contramuslo|pechuga/],
+  ['salmon', /salmon/], ['merluza', /merluza/], ['jurel', /jurel/],
+  ['pescado', /pescado|atun|bacalao|caballa|bonito|pescadilla/],
+  ['huevo', /tortilla|huevo/],
+  ['cerdo', /cerdo|magro|salchicha|chorizo|jamon|lacon|bacon/],
+  ['ternera', /ternera|vacuno/],
+  ['carne', /albondiga|hamburguesa|burguer|carne/],
+];
+function ingredientePrincipalCole(nombre) {
+  const completo = normalizarTextoCole(nombre);
+  const sinParentesis = completo.replace(/\([^)]*\)/g, ' ');
+  for (const texto of [sinParentesis, completo]) {
+    for (const [principal, patron] of PRINCIPALES_COLE) {
+      if (patron.test(texto)) return principal;
+    }
+  }
+  return '';
+}
+
+// Familia(s) del plato con la misma taxonomía que las etiquetas de
+// las recetas. Regla de Jacobo: en el puré de calabacín con pechuga
+// manda la verdura, no el pollo.
+function clasificarPlatoCole(nombre) {
+  const t = normalizarTextoCole(nombre).replace(/\([^)]*\)/g, ' ');
+  const familias = [];
+  const add = f => { if (!familias.includes(f)) familias.push(f); };
+  if (/pure de calabacin/.test(t)) { add('verdura'); add('crema'); }
+  else {
+    if (/lenteja|garbanzo|alubia|judias (blancas|pintas)|cocido completo|potaje|fabada/.test(t)) add('legumbre');
+    if (/macarron|espagueti|espirales|fideos|pasta|pizza/.test(t)) add('pasta');
+    if (/arroz/.test(t)) add('arroz');
+    if (/crema|pure/.test(t)) {
+      add('crema');
+      if (/verdura|calabaza|zanahoria|calabacin|acelga/.test(t)) add('verdura');
+    }
+    if (/tortilla|huevo/.test(t)) add('huevo');
+    if (/pollo|contramuslo|pechuga/.test(t) && !familias.includes('crema')) add('pollo');
+    if (/salmon|merluza|jurel|pescado|atun|bacalao|caballa|bonito|pescadilla/.test(t)
+        && !familias.includes('arroz') && !familias.includes('pasta')) add('pescado');
+    if (/albondiga|salchicha|hamburguesa|burguer|magro|cerdo|ternera/.test(t)) add('carne');
+    if (/verdura|coliflor|judias verdes|espinaca|calabacin|calabaza|zanahoria|pisto|menestra|frejoles|acelga|brocoli|ensalada/.test(t)
+        && !familias.includes('huevo') && !familias.includes('legumbre')) add('verdura');
+    if (!familias.length && /patata/.test(t)) add('verdura');
+  }
+  return { familias, principal: ingredientePrincipalCole(nombre) };
+}
+
+// Parsea el texto del menú mensual. Acepta las líneas de la tabla de
+// alérgenos («Basal Semana 1 Lunes Primero Macarrones...») y también
+// el texto en columnas (primero las claves Semana/Día/Orden y luego
+// los platos en el mismo orden), que es como sale al copiar el PDF.
+// mesAnio: {mes: 1-12, anio} opcional; si falta se busca en el texto
+// («Diciembre 2026»). La semana 1 es la del lunes de la semana que
+// contiene el día 1 del mes, como en el calendario del PDF.
+function parsearMenuCole(texto, mesAnio) {
+  const limpio = String(texto || '').replace(/\r/g, '');
+  let mes = mesAnio && mesAnio.mes, anio = mesAnio && mesAnio.anio;
+  if (!mes || !anio) {
+    const m = normalizarTextoCole(limpio).match(
+      new RegExp('(' + MESES_COLE.join('|') + ')\\s+(20\\d\\d)'));
+    if (m) { mes = MESES_COLE.indexOf(m[1]) + 1; anio = parseInt(m[2], 10); }
+  }
+  if (!mes || !anio) return { error: 'No se ha encontrado el mes y año del menú.' };
+
+  const filas = [];
+  const patronFila = /(?:Basal[ \t]+)?Semana[ \t]+(\d+)[ \t]+(Lunes|Martes|Mi[eé]rcoles|Jueves|Viernes)?[ \t]*(Primero|Segundo|Guarnici[oó]n)[ \t]+([^\n]+)/gi;
+  let ultimoDia = null;
+  for (const m of limpio.matchAll(patronFila)) {
+    const dia = m[2] ? DIAS_COLE[['lunes','martes','miercoles','jueves','viernes']
+      .indexOf(normalizarTextoCole(m[2]))] : ultimoDia;
+    if (!dia) continue;
+    ultimoDia = dia;
+    filas.push({ semana: parseInt(m[1], 10), dia,
+      orden: normalizarTextoCole(m[3]), plato: m[4].trim() });
+  }
+  if (filas.length < 5) {
+    // Texto en columnas: claves seguidas y platos después, en orden.
+    const claves = [...limpio.matchAll(
+      /(?:Basal\s*\n\s*)?Semana\s+(\d+)\s*\n\s*(Lunes|Martes|Mi[eé]rcoles|Jueves|Viernes)\s*\n\s*(Primero|Segundo|Guarnici[oó]n)/gi)];
+    if (claves.length >= 5) {
+      const ultima = claves[claves.length - 1];
+      const resto = limpio.slice(ultima.index + ultima[0].length)
+        .split('\n').map(s => s.trim()).filter(Boolean)
+        .filter(s => !/^(Pan blanco|Fruta fresca|Yogur:|Listado|Los alérgenos)/i.test(s));
+      // La secuencia completa Semana/Día/Orden se regenera en vez de
+      // fiarse de las claves encontradas: al copiar el PDF se pierden
+      // algunas (en diciembre faltan las dos primeras y una más).
+      const maxSemana = Math.max(...claves.map(m => parseInt(m[1], 10)));
+      let i = 0;
+      for (let semana = 1; semana <= maxSemana; semana++) {
+        for (const dia of DIAS_COLE) {
+          for (const orden of ['primero', 'segundo', 'guarnicion']) {
+            if (resto[i] !== undefined) {
+              filas.push({ semana, dia, orden, plato: resto[i] });
+            }
+            i++;
+          }
+        }
+      }
+    }
+  }
+  if (!filas.length) return { error: 'No se han encontrado platos con el formato Semana/Día/Orden.' };
+
+  // Lunes de la semana que contiene el día 1 del mes.
+  const primeroMes = new Date(anio, mes - 1, 1);
+  const lunesSemana1 = new Date(anio, mes - 1, 1 - ((primeroMes.getDay() + 6) % 7));
+  const porDia = new Map();
+  for (const fila of filas) {
+    const clave = fila.semana + '-' + fila.dia;
+    if (!porDia.has(clave)) {
+      const fecha = new Date(lunesSemana1);
+      fecha.setDate(lunesSemana1.getDate() + (fila.semana - 1) * 7 + DIAS_COLE.indexOf(fila.dia));
+      porDia.set(clave, { fecha: fechaISO(fecha), dia: fila.dia,
+        primero: '', segundo: '', guarnicion: '' });
+    }
+    porDia.get(clave)[fila.orden] = fila.plato === '0' ? '' : fila.plato;
+  }
+  // Festivos fijos que el PDF no siempre marca (p. ej. el 1 de enero
+  // viene con platos y guarnición «0» en el menú de diciembre).
+  const festivosFijos = new Set(['01-01','01-06','05-01','08-15','10-12','11-01','12-08','12-25']);
+  const dias = [...porDia.values()]
+    .filter(d => !festivosFijos.has(d.fecha.slice(5)))
+    .filter(d => !/festivo|vacaciones/i.test(d.primero + ' ' + d.segundo + ' ' + d.guarnicion))
+    .filter(d => d.primero || d.segundo)
+    .sort((a, b) => a.fecha.localeCompare(b.fecha))
+    .map(d => ({
+      fecha: d.fecha, dia: d.dia,
+      primero: { nombre: d.primero, ...clasificarPlatoCole(d.primero) },
+      segundo: { nombre: d.segundo, ...clasificarPlatoCole(d.segundo) },
+      guarnicion: d.guarnicion,
+    }));
+  if (!dias.length) return { error: 'Solo se han encontrado días festivos o de vacaciones.' };
+  return { mes, anio, dias };
+}
+
+function fechaISO(fecha) {
+  const p = n => String(n).padStart(2, '0');
+  return fecha.getFullYear() + '-' + p(fecha.getMonth() + 1) + '-' + p(fecha.getDate());
+}
+function fechaDesdeISO(iso) {
+  const [a, m, d] = String(iso).split('-').map(Number);
+  return new Date(a, m - 1, d);
+}
+// Sábado de la semana sábado→viernes que contiene la fecha dada.
+function sabadoDeSemana(fecha) {
+  const sabado = new Date(fecha.getFullYear(), fecha.getMonth(), fecha.getDate());
+  sabado.setDate(sabado.getDate() - ((sabado.getDay() + 1) % 7));
+  return sabado;
+}
+function proximoSabado() {
+  const hoy = new Date();
+  const diff = (6 - hoy.getDay() + 7) % 7;
+  const sabado = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + diff);
+  return sabado;
+}
+// Fechas de la semana elegida: {Sábado: '2026-12-19', ..., Viernes: ...}
+function fechasSemana(sabadoISO) {
+  const sabado = fechaDesdeISO(sabadoISO);
+  const fechas = {};
+  DIAS.forEach((dia, i) => {
+    const fecha = new Date(sabado);
+    fecha.setDate(sabado.getDate() + i);
+    fechas[dia] = fechaISO(fecha);
+  });
+  return fechas;
+}
+// Lo que comieron en el cole cada día lectivo de la semana elegida,
+// listo para el generador: {Lunes: {familias, principales, primero, segundo}}
+function menuColePorDiaSemana(menuCole, sabadoISO) {
+  const resultado = {};
+  if (!menuCole || !menuCole.dias) return resultado;
+  const fechas = fechasSemana(sabadoISO);
+  for (const dia of DIAS_COLE) {
+    const entrada = menuCole.dias.find(d => d.fecha === fechas[dia]);
+    if (!entrada) continue;
+    resultado[dia] = {
+      fecha: entrada.fecha,
+      primero: entrada.primero, segundo: entrada.segundo,
+      familias: [...new Set([...entrada.primero.familias, ...entrada.segundo.familias])],
+      principales: [entrada.primero.principal, entrada.segundo.principal].filter(Boolean),
+    };
+  }
+  return resultado;
+}
+/* FIN_MENU_COLE */
+// ── Menú del cole: estado, importación y vista ──
+function cargarMenuCole() {
+  try {
+    const raw = localStorage.getItem(MENU_COLE_KEY);
+    state.menuCole = raw ? JSON.parse(raw) : null;
+  } catch(e) { state.menuCole = null; }
+  try {
+    state.sabadoSemana = localStorage.getItem(SEMANA_SABADO_KEY) || fechaISO(proximoSabado());
+  } catch(e) { state.sabadoSemana = fechaISO(proximoSabado()); }
+  const inputSabado = document.getElementById('semana-sabado');
+  if (inputSabado) inputSabado.value = state.sabadoSemana;
+  const inputMes = document.getElementById('cole-mes');
+  if (inputMes) {
+    inputMes.value = state.menuCole
+      ? state.menuCole.anio + '-' + String(state.menuCole.mes).padStart(2, '0')
+      : fechaISO(new Date()).slice(0, 7);
+  }
+  renderMenuCole();
+}
+function cambiarSabadoSemana(valor) {
+  if (!valor) return;
+  state.sabadoSemana = fechaISO(sabadoDeSemana(fechaDesdeISO(valor)));
+  try { localStorage.setItem(SEMANA_SABADO_KEY, state.sabadoSemana); } catch(e) {}
+  document.getElementById('semana-sabado').value = state.sabadoSemana;
+  renderSemanaLabel();
+  renderMenuGrid();
+}
+function escHtmlCole(texto) {
+  return String(texto || '').replace(/[&<>"']/g,
+    c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' }[c]));
+}
+function nombreMesCole(mes, anio) {
+  const nombre = MESES_COLE[mes - 1] || '';
+  return nombre.charAt(0).toUpperCase() + nombre.slice(1) + ' ' + anio;
+}
+function renderMenuCole() {
+  const estado = document.getElementById('cole-estado');
+  const lista = document.getElementById('cole-lista');
+  const info = document.getElementById('cole-semana-info');
+  if (info) {
+    const porDia = menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado()));
+    const n = Object.keys(porDia).length;
+    info.textContent = state.menuCole
+      ? (n ? '🎒 Menú del cole: ' + n + ' día(s) lectivo(s) esta semana'
+           : '🎒 Sin menú del cole para esta semana')
+      : '🎒 Sin menú del cole importado';
+  }
+  if (!estado || !lista) return;
+  if (!state.menuCole) {
+    estado.textContent = 'Todavía no hay menú del cole importado en este navegador.';
+    lista.innerHTML = '';
+    return;
+  }
+  estado.innerHTML = 'Importado: <strong>' + escHtmlCole(nombreMesCole(state.menuCole.mes, state.menuCole.anio)) +
+    '</strong> · ' + state.menuCole.dias.length + ' días lectivos (festivos y vacaciones excluidos).';
+  lista.innerHTML = state.menuCole.dias.map(d => {
+    const fecha = fechaDesdeISO(d.fecha)
+      .toLocaleDateString('es-ES', { weekday:'short', day:'numeric', month:'short' });
+    const familias = [...new Set([...d.primero.familias, ...d.segundo.familias])]
+      .map(f => '#' + f).join(' ');
+    return '<div style="padding:8px 0;border-bottom:1px solid var(--border, #e5e0d8);">' +
+      '<strong>' + escHtmlCole(fecha) + '</strong> · ' +
+      escHtmlCole(d.primero.nombre) + ' + ' + escHtmlCole(d.segundo.nombre) +
+      (d.guarnicion ? ' <span style="color:var(--gray-mid);">(' + escHtmlCole(d.guarnicion) + ')</span>' : '') +
+      (familias ? '<div style="color:var(--gray-mid);font-size:0.78rem;">' + escHtmlCole(familias) + '</div>' : '') +
+      '</div>';
+  }).join('');
+}
+function guardarMenuColeImportado(resultado) {
+  if (resultado.error) { showToast(resultado.error, 'error'); return false; }
+  if (state.menuCole && !confirm(
+      'Ya hay un menú del cole importado (' + nombreMesCole(state.menuCole.mes, state.menuCole.anio) +
+      '). ¿Sustituirlo por el de ' + nombreMesCole(resultado.mes, resultado.anio) + '?')) return false;
+  state.menuCole = { mes: resultado.mes, anio: resultado.anio, dias: resultado.dias,
+    importadoEl: new Date().toISOString() };
+  try { localStorage.setItem(MENU_COLE_KEY, JSON.stringify(state.menuCole)); } catch(e) {}
+  renderMenuCole();
+  renderMenuGrid();
+  showToast('Menú del cole importado: ' + resultado.dias.length + ' días lectivos ✓', 'success');
+  return true;
+}
+function mesSeleccionadoCole() {
+  const valor = document.getElementById('cole-mes').value;
+  if (!valor) return null;
+  const [anio, mes] = valor.split('-').map(Number);
+  return { mes, anio };
+}
+function importarMenuColeTexto() {
+  const texto = document.getElementById('cole-texto').value;
+  if (!texto.trim()) { showToast('Pega primero el texto del menú', 'error'); return; }
+  const resultado = parsearMenuCole(texto);
+  guardarMenuColeImportado(resultado.error ? parsearMenuCole(texto, mesSeleccionadoCole()) : resultado);
+}
+function borrarMenuCole() {
+  if (!state.menuCole) { showToast('No hay menú del cole importado'); return; }
+  if (!confirm('¿Borrar el menú del cole importado en este navegador?')) return;
+  state.menuCole = null;
+  try { localStorage.removeItem(MENU_COLE_KEY); } catch(e) {}
+  renderMenuCole();
+  renderMenuGrid();
+  showToast('Menú del cole borrado');
+}
+// PDF.js se carga bajo demanda desde CDN solo cuando se importa un
+// PDF; si no hay conexión, queda la vía de pegar el texto.
+let pdfJsCargado = null;
+function cargarPdfJs() {
+  if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+  if (!pdfJsCargado) {
+    pdfJsCargado = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+      script.onload = () => {
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc =
+          'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+        resolve(window.pdfjsLib);
+      };
+      script.onerror = () => reject(new Error('No se pudo cargar el lector de PDF (¿sin conexión?). Pega el texto como alternativa.'));
+      document.head.appendChild(script);
+    });
+  }
+  return pdfJsCargado;
+}
+// Reconstruye líneas por coordenadas: agrupa los fragmentos de texto
+// por altura (y) y los ordena por x, como la tabla impresa.
+function lineasDesdeItemsPdf(items) {
+  const filas = [];
+  for (const item of items) {
+    if (!item.str || !item.str.trim()) continue;
+    const x = item.transform[4], y = item.transform[5];
+    let fila = filas.find(f => Math.abs(f.y - y) <= 2);
+    if (!fila) { fila = { y, partes: [] }; filas.push(fila); }
+    fila.partes.push({ x, texto: item.str });
+  }
+  return filas.sort((a, b) => b.y - a.y)
+    .map(f => f.partes.sort((a, b) => a.x - b.x).map(p => p.texto).join(' '))
+    .join('\n');
+}
+async function importarMenuColePDF(input) {
+  const archivo = input.files && input.files[0];
+  input.value = '';
+  if (!archivo) return;
+  try {
+    showToast('Leyendo el PDF del cole…');
+    const pdfjsLib = await cargarPdfJs();
+    const datos = await archivo.arrayBuffer();
+    const pdf = await pdfjsLib.getDocument({ data: datos }).promise;
+    let texto = '';
+    for (let n = 1; n <= pdf.numPages; n++) {
+      const pagina = await pdf.getPage(n);
+      const contenido = await pagina.getTextContent();
+      texto += lineasDesdeItemsPdf(contenido.items) + '\n';
+    }
+    const resultado = parsearMenuCole(texto);
+  guardarMenuColeImportado(resultado.error ? parsearMenuCole(texto, mesSeleccionadoCole()) : resultado);
+  } catch(e) {
+    showToast(e.message || 'No se pudo leer el PDF. Pega el texto como alternativa.', 'error');
+  }
 }
 
 /* INICIO_GENERADOR_FASE2 */
@@ -1217,13 +1642,14 @@ function etiquetasReceta(receta) {
   return tags;
 }
 
-function generarMenuConEtiquetas(recetas, aleatorio = Math.random) {
+function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDia = {}) {
   const prep = (recetas || []).map(receta => {
     const tags = etiquetasReceta(receta);
     return {
       receta,
       tags,
       familia: [...tags].filter(t => FAMILIAS_PLATO.has(t)),
+      principal: ingredientePrincipalCole(receta.nombre),
       tiempo: parseFloat(receta.tiempo) || null,
     };
   });
@@ -1269,6 +1695,26 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random) {
   // primer nivel con candidatas; si no es el primero, el hueco se avisa.
   function elegir(dia, turno, niveles) {
     const key = `${dia}_${turno}`;
+    // Cena lectiva con menú del cole: primero se evita la familia y el
+    // ingrediente principal de lo comido en el cole; si no hay
+    // candidatas se relaja por pasos y queda avisado.
+    const cole = turno === 'cena' ? menuColePorDia[dia] : null;
+    if (cole && (cole.familias.length || cole.principales.length)) {
+      const sinFamiliaCole = p => !p.familia.some(f => cole.familias.includes(f));
+      const sinCole = p => sinFamiliaCole(p) &&
+        !(p.principal && cole.principales.includes(p.principal));
+      const conMotivo = (nivel, extra) => ({
+        motivo: nivel.motivo ? nivel.motivo + '; ' + extra : extra,
+        filtro: nivel.filtro,
+      });
+      niveles = [
+        ...niveles.map(n => ({ motivo: n.motivo, filtro: p => n.filtro(p) && sinCole(p) })),
+        ...niveles.map(n => conMotivo(
+          { motivo: n.motivo, filtro: p => n.filtro(p) && sinFamiliaCole(p) },
+          'repite ingrediente principal del cole por falta de alternativas')),
+        ...niveles.map(n => conMotivo(n, 'repite familia del cole por falta de alternativas')),
+      ];
+    }
     for (let i = 0; i < niveles.length; i++) {
       const pool = prep.filter(p =>
         !usadas.has(p.receta.id) && tipoCompatible(p, turno) &&
@@ -1407,7 +1853,8 @@ function generarMenuAleatorio() {
   }
   const hayMenu = Object.values(state.menu).some(s => s && s.receta_id);
   if (hayMenu && !confirm('Esto sustituirá el menú actual por uno generado con tus etiquetas y el esqueleto semanal. ¿Seguir?')) return;
-  const { menu, relajados } = generarMenuConEtiquetas(state.recetas);
+  const { menu, relajados } = generarMenuConEtiquetas(state.recetas, Math.random,
+    menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado())));
   state.menu = menu;
   marcarCambios();
   renderMenuGrid();
