@@ -345,7 +345,7 @@
     cursor: pointer;
   }
   .menu-slot-empty:hover { color: var(--terracotta); }
-  .comensales-btn {
+  .comensales-btn, .hueco-btn {
     float: right;
     border: 1px solid var(--gray-light);
     background: var(--cream);
@@ -357,7 +357,9 @@
     cursor: pointer;
     line-height: 1.5;
   }
-  .comensales-btn:hover { color: var(--terracotta); border-color: var(--terracotta); }
+  .comensales-btn:hover, .hueco-btn:hover { color: var(--terracotta); border-color: var(--terracotta); }
+  .hueco-btn { margin-left: 4px; }
+  .hueco-bloqueado { outline: 1px dashed var(--gold); outline-offset: -1px; }
   .shopping-detalle { font-size: 0.72rem; color: var(--gray-mid); margin-top: 2px; line-height: 1.35; }
   .reutilizable-badge {
     display: inline-block;
@@ -982,6 +984,7 @@ let state = {
   menuCole: null,
   sabadoSemana: null,
   comensales: {},
+  bloqueos: {},
 };
 
 // ═══════════════════════════════════════════════════════
@@ -1078,6 +1081,7 @@ document.addEventListener('DOMContentLoaded', () => {
   cargarConfigLocal();
   cargarMenuCole();
   cargarComensales();
+  cargarBloqueos();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -1145,9 +1149,9 @@ function renderMenuGrid() {
     const col = document.createElement('div');
     col.className = 'menu-day';
     col.innerHTML = `
-      <div class="menu-day-header ${esFinDe ? 'weekend' : ''}">${DIAS_CORTOS[i]} ${fechaDia.getDate()}/${fechaDia.getMonth() + 1}</div>
-      <div class="menu-slot" onclick="abrirModalSlot('${dia}','comida')">
-  <div class="menu-slot-label">🌞 Comida <button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','comida')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, 'comida')}</button></div>
+      <div class="menu-day-header ${esFinDe ? 'weekend' : ''}">${DIAS_CORTOS[i]} ${fechaDia.getDate()}/${fechaDia.getMonth() + 1}<button class="hueco-btn" title="Regenerar este día (respeta los candados)" onclick="event.stopPropagation(); regenerarDia('${dia}')">🎲 día</button></div>
+      <div class="menu-slot ${estaBloqueado(dia, 'comida') && comidaSlot?.receta_id ? 'hueco-bloqueado' : ''}" onclick="abrirModalSlot('${dia}','comida')">
+  <div class="menu-slot-label">🌞 Comida ${botonesHueco(dia, 'comida')}</div>
 
   ${recetaComida
     ? `
@@ -1182,8 +1186,8 @@ function renderMenuGrid() {
   }
 </div>
 
-<div class="menu-slot" onclick="abrirModalSlot('${dia}','cena')">
-  <div class="menu-slot-label">🌙 Cena <button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','cena')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, 'cena')}</button></div>
+<div class="menu-slot ${estaBloqueado(dia, 'cena') && cenaSlot?.receta_id ? 'hueco-bloqueado' : ''}" onclick="abrirModalSlot('${dia}','cena')">
+  <div class="menu-slot-label">🌙 Cena ${botonesHueco(dia, 'cena')}</div>
 
   ${recetaCena
     ? `
@@ -1660,7 +1664,16 @@ function etiquetasReceta(receta) {
   return tags;
 }
 
-function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDia = {}) {
+// opciones (fase 2, bloqueos): { menuActual, bloqueados, soloHuecos,
+// domingoCenaDesbloqueada }. Sin opciones genera la semana entera como
+// antes. Los huecos bloqueados con receta se conservan tal cual y cuentan
+// para no repetir receta ni familia de cena; un hueco bloqueado pero vacío
+// no impide rellenarlo. Con soloHuecos, el resto de huecos queda fijo.
+// Coherencia domingo↔martes: regenerar la comida del domingo actualiza el
+// resto del martes salvo que el martes esté bloqueado (entonces se avisa de
+// que el resto ya no coincidirá); regenerar el martes a mediodía rompe el
+// vínculo y elige comida rápida de adultos, también con aviso.
+function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDia = {}, opciones = {}) {
   const prep = (recetas || []).map(receta => {
     const tags = etiquetasReceta(receta);
     return {
@@ -1675,6 +1688,33 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
   const menu = {};
   const usadas = new Set();
   const relajados = [];
+  const menuActual = opciones.menuActual || {};
+  const bloqueados = new Set(opciones.bloqueados || []);
+  const soloHuecos = opciones.soloHuecos ? new Set(opciones.soloHuecos) : null;
+  // Regenerar el domingo arrastra el resto del martes si no está bloqueado.
+  if (soloHuecos && soloHuecos.has('Domingo_comida') && !bloqueados.has('Martes_comida')) {
+    soloHuecos.add('Martes_comida');
+  }
+  const esFijo = key => {
+    const slot = menuActual[key];
+    if (!slot || !slot.receta_id) return false;
+    return soloHuecos ? !soloHuecos.has(key) : bloqueados.has(key);
+  };
+  const aRegenerar = key => !esFijo(key) && (!soloHuecos || soloHuecos.has(key));
+  // Sembrar los huecos fijos: se conservan y bloquean su receta.
+  for (const dia of DIAS_GENERADOR) {
+    for (const turno of ['comida', 'cena']) {
+      const key = `${dia}_${turno}`;
+      if (esFijo(key)) {
+        menu[key] = { ...menuActual[key] };
+        usadas.add(menuActual[key].receta_id);
+      }
+    }
+  }
+  // Al regenerar un hueco se evita repetir la receta que ya tenía, si hay
+  // alternativa en el mismo nivel.
+  const excluirActual = key => (soloHuecos && soloHuecos.has(key) && menuActual[key])
+    ? menuActual[key].receta_id : null;
 
   const tipoCompatible = (p, turno) =>
     turno === 'comida' ? p.receta.tipo !== 'cena' : p.receta.tipo !== 'comida';
@@ -1713,6 +1753,8 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
   // primer nivel con candidatas; si no es el primero, el hueco se avisa.
   function elegir(dia, turno, niveles) {
     const key = `${dia}_${turno}`;
+    if (esFijo(key)) return porId.get(menu[key].receta_id) || null;
+    if (soloHuecos && !soloHuecos.has(key)) return null;
     // Cena lectiva con menú del cole: primero se evita la familia y el
     // ingrediente principal de lo comido en el cole; si no hay
     // candidatas se relaja por pasos y queda avisado.
@@ -1734,24 +1776,32 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
       ];
     }
     for (let i = 0; i < niveles.length; i++) {
-      const pool = prep.filter(p =>
+      let pool = prep.filter(p =>
         !usadas.has(p.receta.id) && tipoCompatible(p, turno) &&
         permitidaEn(p, dia, turno) && niveles[i].filtro(p));
       if (!pool.length) continue;
+      const sinActual = pool.filter(p => p.receta.id !== excluirActual(key));
+      if (sinActual.length) pool = sinActual;
       pool.sort((a, b) => puntuar(b, dia, turno) - puntuar(a, dia, turno));
       const elegida = pool[0];
       usadas.add(elegida.receta.id);
-      menu[key] = { receta_id: elegida.receta.id, reutilizable_de: null };
+      menu[key] = { receta_id: elegida.receta.id, reutilizable_de: null,
+        ...(menuActual[key] && menuActual[key].comentario
+          ? { comentario: menuActual[key].comentario } : {}) };
       if (i > 0) relajados.push({ dia, turno, motivo: niveles[i].motivo });
       return elegida;
     }
     // Última red: repetir una receta compatible antes que dejar el hueco
     // vacío; las recetas sin etiquetas ya entran por tipo en los niveles.
-    const repetibles = prep.filter(p =>
+    let repetibles = prep.filter(p =>
       tipoCompatible(p, turno) && permitidaEn(p, dia, turno));
+    const repetiblesSinActual = repetibles.filter(p => p.receta.id !== excluirActual(key));
+    if (repetiblesSinActual.length) repetibles = repetiblesSinActual;
     if (repetibles.length) {
       repetibles.sort((a, b) => puntuar(b, dia, turno) - puntuar(a, dia, turno));
-      menu[key] = { receta_id: repetibles[0].receta.id, reutilizable_de: null };
+      menu[key] = { receta_id: repetibles[0].receta.id, reutilizable_de: null,
+        ...(menuActual[key] && menuActual[key].comentario
+          ? { comentario: menuActual[key].comentario } : {}) };
       relajados.push({ dia, turno, motivo: 'se repite receta por falta de alternativas' });
       return repetibles[0];
     }
@@ -1772,15 +1822,43 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
     { motivo: 'sin cuchara libre: comida reutilizable de nevera', filtro: p => p.receta.reutilizable === 'si-seguidos' },
     { motivo: 'sin reutilizable de nevera libre: cualquier comida', filtro: cualquiera },
   ]);
-  elegir('Domingo', 'cena', [
-    { motivo: '', filtro: conTag('fija-domingo') },
-    { motivo: 'sin tortilla fija (#fija-domingo): cena de huevo', filtro: conTag('huevo') },
-    { motivo: 'sin cena de huevo libre: cualquier cena', filtro: cualquiera },
-  ]);
+  if (opciones.domingoCenaDesbloqueada && aRegenerar('Domingo_cena')) {
+    elegir('Domingo', 'cena', [{ motivo: '', filtro: cualquiera }]);
+  } else {
+    elegir('Domingo', 'cena', [
+      { motivo: '', filtro: conTag('fija-domingo') },
+      { motivo: 'sin tortilla fija (#fija-domingo): cena de huevo', filtro: conTag('huevo') },
+      { motivo: 'sin cena de huevo libre: cualquier cena', filtro: cualquiera },
+    ]);
+  }
 
   // 2) Martes comida: el resto del domingo, sin contar dos veces la compra.
-  if (domingo) {
-    menu['Martes_comida'] = { receta_id: domingo.receta.id, reutilizable_de: 'Domingo_comida' };
+  const martesRegeneradoSolo = soloHuecos && soloHuecos.has('Martes_comida') &&
+    !soloHuecos.has('Domingo_comida');
+  if (domingo && !esFijo('Martes_comida') && !martesRegeneradoSolo &&
+      (!soloHuecos || soloHuecos.has('Martes_comida') || soloHuecos.has('Domingo_comida'))) {
+    menu['Martes_comida'] = { receta_id: domingo.receta.id, reutilizable_de: 'Domingo_comida',
+      ...(menuActual['Martes_comida'] && menuActual['Martes_comida'].comentario
+        ? { comentario: menuActual['Martes_comida'].comentario } : {}) };
+  } else if (esFijo('Martes_comida')) {
+    // El martes bloqueado se conserva; si el domingo se ha regenerado, el
+    // resto ya no coincidirá y queda avisado.
+    if (aRegenerar('Domingo_comida') && domingo &&
+        menu['Martes_comida'].receta_id !== domingo.receta.id) {
+      relajados.push({ dia: 'Martes', turno: 'comida',
+        motivo: 'martes bloqueado: el resto ya no coincide con el plato del domingo' });
+    }
+  } else if (martesRegeneradoSolo) {
+    // Regenerar el martes a mediodía rompe el vínculo con el domingo.
+    elegir('Martes', 'comida', [
+      { motivo: 'se rompe el vínculo con el resto del domingo', filtro: conTag('adultos-rapida') },
+      { motivo: 'se rompe el vínculo con el resto del domingo; sin #adultos-rapida libre: comida de hasta 35 min', filtro: tiempoMax(35) },
+      { motivo: 'se rompe el vínculo con el resto del domingo: cualquier comida', filtro: cualquiera },
+    ]);
+    if (menu['Martes_comida'] && !relajados.some(r => r.dia === 'Martes' && r.turno === 'comida')) {
+      relajados.push({ dia: 'Martes', turno: 'comida',
+        motivo: 'se rompe el vínculo con el resto del domingo' });
+    }
   } else {
     elegir('Martes', 'comida', [
       { motivo: 'sin resto del domingo: comida rápida de adultos', filtro: conTag('adultos-rapida') },
@@ -1851,6 +1929,105 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
 }
 /* FIN_GENERADOR_FASE2 */
 
+// ═══════════════════════════════════════════════════════
+// BLOQUEOS Y REGENERACIÓN POR HUECO/DÍA (fase 2)
+// Candados guardados en este navegador, por sábado de semana, como los
+// comensales. La cena del domingo nace bloqueada (tortilla fija) pero se
+// puede desbloquear; un hueco bloqueado pero vacío no impide rellenarlo.
+// ═══════════════════════════════════════════════════════
+const BLOQUEOS_KEY = 'menu_bloqueos_semana';
+function cargarBloqueos() {
+  try {
+    const raw = localStorage.getItem(BLOQUEOS_KEY);
+    state.bloqueos = raw ? JSON.parse(raw) : {};
+  } catch(e) { state.bloqueos = {}; }
+}
+function guardarBloqueos() {
+  try { localStorage.setItem(BLOQUEOS_KEY, JSON.stringify(state.bloqueos)); } catch(e) {}
+}
+function bloqueosSemanaActual() {
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  return (state.bloqueos && state.bloqueos[sabado]) || {};
+}
+function estaBloqueado(dia, turno) {
+  const guardado = bloqueosSemanaActual()[dia + '_' + turno];
+  if (typeof guardado === 'boolean') return guardado;
+  return dia === 'Domingo' && turno === 'cena';
+}
+function clavesBloqueadas() {
+  return DIAS.flatMap(dia => ['comida', 'cena']
+    .filter(turno => estaBloqueado(dia, turno))
+    .map(turno => dia + '_' + turno));
+}
+function alternarBloqueo(dia, turno) {
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (!state.bloqueos[sabado]) state.bloqueos[sabado] = {};
+  state.bloqueos[sabado][dia + '_' + turno] = !estaBloqueado(dia, turno);
+  guardarBloqueos();
+  renderMenuGrid();
+}
+function botonesHueco(dia, turno) {
+  const bloqueado = estaBloqueado(dia, turno);
+  return `<button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','${turno}')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, turno)}</button>` +
+    `<button class="hueco-btn" title="${bloqueado ? 'Bloqueado: tocar para desbloquear' : 'Bloquear este hueco al generar'}" onclick="event.stopPropagation(); alternarBloqueo('${dia}','${turno}')">${bloqueado ? '🔒' : '🔓'}</button>` +
+    `<button class="hueco-btn" title="Regenerar solo este hueco" onclick="event.stopPropagation(); regenerarHueco('${dia}','${turno}')">🎲</button>`;
+}
+function opcionesGenerador(soloHuecos) {
+  return {
+    menuActual: state.menu,
+    bloqueados: clavesBloqueadas(),
+    soloHuecos: soloHuecos || null,
+    domingoCenaDesbloqueada: bloqueosSemanaActual()['Domingo_cena'] === false,
+  };
+}
+function aplicarGeneracion(resultado, mensaje) {
+  state.menu = resultado.menu;
+  marcarCambios();
+  renderMenuGrid();
+  generarListaCompra();
+  mostrarAvisoGenerador(resultado.relajados);
+  showToast(resultado.relajados.length
+    ? mensaje + ` (${resultado.relajados.length} aviso(s) bajo la parrilla)`
+    : mensaje, 'success');
+}
+function regenerarHueco(dia, turno) {
+  if (state.recetas.length === 0) { showToast('Añade recetas primero', 'error'); return; }
+  if (estaBloqueado(dia, turno) && state.menu[dia + '_' + turno]?.receta_id) {
+    showToast('🔒 Hueco bloqueado: desbloquéalo para regenerarlo', 'error');
+    return;
+  }
+  if (dia === 'Domingo' && turno === 'comida' && estaBloqueado('Martes', 'comida') &&
+      state.menu['Martes_comida']?.receta_id &&
+      !confirm('El martes a mediodía está bloqueado: si regeneras el domingo, el resto del martes ya no coincidirá con el plato del domingo. ¿Seguir?')) return;
+  if (dia === 'Martes' && turno === 'comida' &&
+      state.menu['Martes_comida']?.reutilizable_de === 'Domingo_comida' &&
+      !confirm('El martes a mediodía es el resto del domingo. Regenerarlo rompe ese vínculo y elegirá una comida rápida de adultos. ¿Seguir?')) return;
+  const resultado = generarMenuConEtiquetas(state.recetas, Math.random,
+    menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado())),
+    opcionesGenerador([dia + '_' + turno]));
+  aplicarGeneracion(resultado, `🎲 ${dia} ${turno} regenerado`);
+}
+function regenerarDia(dia) {
+  if (state.recetas.length === 0) { showToast('Añade recetas primero', 'error'); return; }
+  const huecos = ['comida', 'cena']
+    .filter(turno => !(estaBloqueado(dia, turno) && state.menu[dia + '_' + turno]?.receta_id))
+    .map(turno => dia + '_' + turno);
+  if (!huecos.length) {
+    showToast('🔒 Los dos huecos del día están bloqueados', 'error');
+    return;
+  }
+  if (dia === 'Domingo' && huecos.includes('Domingo_comida') &&
+      estaBloqueado('Martes', 'comida') && state.menu['Martes_comida']?.receta_id &&
+      !confirm('El martes a mediodía está bloqueado: si regeneras el domingo, el resto del martes ya no coincidirá con el plato del domingo. ¿Seguir?')) return;
+  if (dia === 'Martes' && huecos.includes('Martes_comida') &&
+      state.menu['Martes_comida']?.reutilizable_de === 'Domingo_comida' &&
+      !confirm('El martes a mediodía es el resto del domingo. Regenerar el día rompe ese vínculo y elegirá una comida rápida de adultos. ¿Seguir?')) return;
+  const resultado = generarMenuConEtiquetas(state.recetas, Math.random,
+    menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado())),
+    opcionesGenerador(huecos));
+  aplicarGeneracion(resultado, `🎲 ${dia} regenerado`);
+}
+
 function mostrarAvisoGenerador(relajados) {
   const aviso = document.getElementById('generador-aviso');
   if (!aviso) return;
@@ -1870,22 +2047,23 @@ function generarMenuAleatorio() {
     return;
   }
   const hayMenu = Object.values(state.menu).some(s => s && s.receta_id);
-  if (hayMenu && !confirm('Esto sustituirá el menú actual por uno generado con tus etiquetas y el esqueleto semanal. ¿Seguir?')) return;
-  const { menu, relajados } = generarMenuConEtiquetas(state.recetas, Math.random,
-    menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado())));
-  state.menu = menu;
-  marcarCambios();
-  renderMenuGrid();
-  generarListaCompra();
-  mostrarAvisoGenerador(relajados);
-  showToast(relajados.length
-    ? `Menú generado con ${relajados.length} hueco(s) relajado(s). Puedes ajustarlo manualmente.`
-    : '¡Menú generado! Puedes ajustarlo manualmente.', 'success');
+  const bloqueadosConReceta = clavesBloqueadas()
+    .filter(k => state.menu[k] && state.menu[k].receta_id).length;
+  if (hayMenu && !confirm('Esto sustituirá el menú actual por uno generado con tus etiquetas y el esqueleto semanal' +
+      (bloqueadosConReceta
+        ? `, conservando los ${bloqueadosConReceta} hueco(s) bloqueado(s) 🔒`
+        : '') + '. ¿Seguir?')) return;
+  const resultado = generarMenuConEtiquetas(state.recetas, Math.random,
+    menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado())),
+    opcionesGenerador(null));
+  aplicarGeneracion(resultado, '¡Menú generado! Puedes ajustarlo manualmente.');
 }
 
 function limpiarMenu() {
-  if (!confirm('¿Limpiar todo el menú?')) return;
+  if (!confirm('¿Limpiar todo el menú? También se quitan los candados 🔒 de esta semana.')) return;
   state.menu = {};
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (state.bloqueos[sabado]) { delete state.bloqueos[sabado]; guardarBloqueos(); }
   marcarCambios();
   renderMenuGrid();
   generarListaCompra();
@@ -1925,6 +2103,10 @@ async function guardarComentarioSlot() {
 // MODAL SLOT
 // ═══════════════════════════════════════════════════════
 function abrirModalSlot(dia, turno) {
+  if (estaBloqueado(dia, turno) && state.menu[dia + '_' + turno]?.receta_id) {
+    showToast('🔒 Hueco bloqueado: toca el candado para desbloquearlo antes de cambiarlo', 'error');
+    return;
+  }
   state.slotActivo = { dia, turno };
   document.getElementById('modal-slot-titulo').textContent =
     `${turno === 'comida' ? '🌞 Comida' : '🌙 Cena'} · ${dia}`;
