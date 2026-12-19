@@ -2312,6 +2312,45 @@ const RECETAS_FASE2 = [
         "unidad": "unidades"
       }
     ]
+  },
+  {
+    "nombre": "Potaje de berzas",
+    "tipo": "comida",
+    "reutilizable": "si-seguidos",
+    "tiempo": 120,
+    "notas": "#cuchara #verdura #domingo\nElaboración: Cuece las berzas troceadas con el lacón y el chorizo a fuego lento; añade el sofrito de cebolla y ajo con pimentón y deja que el caldo tome cuerpo antes de servir.",
+    "ingredientes": [
+      {
+        "nombre": "Cebolla",
+        "cantidad": 1,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Ajo",
+        "cantidad": 0.2,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Berzas",
+        "cantidad": 500,
+        "unidad": "g"
+      },
+      {
+        "nombre": "Pimentón",
+        "cantidad": 1,
+        "unidad": "al gusto"
+      },
+      {
+        "nombre": "Lacón",
+        "cantidad": 0.5,
+        "unidad": "unidades"
+      },
+      {
+        "nombre": "Chorizo",
+        "cantidad": 0.33,
+        "unidad": "unidades"
+      }
+    ]
   }
 ];
 
@@ -2324,8 +2363,8 @@ const INSTRUCCIONES_FASE2 = {
   "Albóndigas": "Mezcla carne, huevo, pan rallado, harina y ajo; forma las bolas y dóralas. Guísalas en la salsa de cebolla, pimiento, tomate, caldo y menestra hasta que estén hechas. Congelan bien en su salsa.",
   "Puré de calabacín": "Rehoga cebolla, ajo, calabacín, patata y zanahoria; cubre con agua o caldo y cuece hasta ablandar. Tritura y sirve con los taquitos de jamón y el pollo cocido desmigado por encima.",
   "Filetes de pollo": "Empana los filetes con harina, huevo y pan rallado y fríelos hasta dorar. Sirve con patatas fritas y ensalada.",
-  "Empanadillas": "Sofríe cebolla, ajo, carne y espinacas; añade el tomate y deja enfriar el relleno. Rellena las obleas, sella los bordes y hornea o fríe hasta dorar.",
-  "Croquetas de jamón": "Haz una bechamel espesa con mantequilla, harina y leche; añade el jamón y deja enfriar la masa. Forma las croquetas, pásalas por huevo y pan rallado y fríelas.",
+  "Empanadillas": "Sofríe cebolla, ajo, carne y espinacas; añade el tomate y deja enfriar el relleno. Con 1 kg de carne salen tres días: congela el relleno en tres porciones. Cada día, rellena las obleas, sella los bordes y hornea o fríe hasta dorar.",
+  "Croquetas de jamón": "Haz una bechamel espesa con mantequilla, harina y leche; añade el jamón y deja enfriar la masa. Forma las croquetas, pásalas por huevo y pan rallado y fríelas o congélalas ya empanadas.",
   "Pizza casera": "Extiende tomate sobre las masas, reparte jamón, aceitunas y quesos y hornea a temperatura alta hasta que la masa esté crujiente y el queso fundido.",
   "Arroz": "Sofríe ajo, pimiento y tomate; añade calamares, gambas, mejillones y almejas, el arroz y el caldo caliente. Cuece sin remover y deja reposar tapado unos minutos.",
   "Salmón al horno": "Hornea los lomos con pimiento y ajo molido hasta que se separen en lascas. Sirve con arroz blanco.",
@@ -2412,6 +2451,40 @@ const INGREDIENTES_SHAWARMA_FASE2 = [
   }
 ];
 
+const ETIQUETAS_FASE2 = {
+  "Lentejas": "#cuchara #legumbre #domingo",
+  "Fabada": "#cuchara #legumbre #domingo",
+  "Garbanzos con espinacas": "#cuchara #legumbre #verdura #domingo",
+  "Macarrones con tomate": "#pasta #sabado-rapido",
+  "Tortilla de patata": "#huevo #fija-domingo",
+  "Albóndigas": "#carne #lote #congelable",
+  "Puré de calabacín": "#verdura #crema #lote #congelable",
+  "Filetes de pollo": "#pollo #cena-rapida",
+  "Empanadillas": "#carne #verdura #lote #congelable",
+  "Croquetas de jamón": "#carne #lote #congelable",
+  "Pizza casera": "#pasta #cena-rapida",
+  "Arroz": "#arroz #pescado #sabado-rapido",
+  "Salmón al horno": "#pescado #arroz #cena-rapida",
+  "Merluza en salsa": "#pescado #verdura",
+  "Pollo guisado": "#pollo #lote #congelable",
+  "Fréjoles con jamón": "#verdura #huevo",
+  "Ensaladilla rusa": "#pescado #huevo",
+  "Ensalada de pasta": "#pasta #pescado #adultos-rapida",
+  "Huevos con patatas": "#huevo #cena-rapida",
+  "Tupper": "#comodin-congelado",
+  "Espaguetis": "#pasta #sabado-rapido",
+  "Nuggets de pollo y espinacas": "#pollo #verdura #cena-rapida",
+  "Perrito de pollo": "#pollo #cena-rapida",
+  "Merluza en salsa blanca": "#pescado #cena-rapida",
+  "Ensalada de lentejas": "#legumbre #adultos-rapida",
+  "Potaje de fréjoles": "#cuchara #legumbre #domingo",
+  "Hamburguesa de pollo y bacon": "#pollo #carne #cena-rapida",
+  "Hamburguesa de merluza": "#pescado #cena-rapida",
+  "Shawarma": "#pollo",
+  "Garbanzos a la crema": "#legumbre #adultos-rapida",
+  "Hamburguesa": "#carne #cena-rapida"
+};
+
 function normalizarTextoFase2(texto) {
   return String(texto || '')
     .normalize('NFD')
@@ -2424,7 +2497,7 @@ function normalizarTextoFase2(texto) {
 function aplicarImportacionFase2(recetasActuales, stockActual) {
   const recetas = JSON.parse(JSON.stringify(recetasActuales || []));
   const stock = JSON.parse(JSON.stringify(stockActual || []));
-  const resumen = { nuevas: 0, yaExistian: 0, correcciones: 0, ingredientesShawarma: 0, instrucciones: 0, altasStock: 0 };
+  const resumen = { nuevas: 0, yaExistian: 0, correcciones: 0, ingredientesShawarma: 0, instrucciones: 0, etiquetas: 0, reutilizable: 0, altasStock: 0 };
   const buscarReceta = nombre => recetas.find(r => normalizarTextoFase2(r.nombre) === normalizarTextoFase2(nombre));
   const recetasTocadas = [];
 
@@ -2478,6 +2551,38 @@ function aplicarImportacionFase2(recetasActuales, stockActual) {
     resumen.instrucciones++;
   });
 
+  // Croquetas y empanadillas se congelan: reutilizable y nota del relleno.
+  ['Croquetas de jamón', 'Empanadillas'].forEach(nombre => {
+    const receta = buscarReceta(nombre);
+    if (receta && receta.reutilizable !== 'si-congelado') {
+      receta.reutilizable = 'si-congelado';
+      resumen.reutilizable++;
+    }
+  });
+  const empanadillas = buscarReceta('Empanadillas');
+  if (empanadillas) {
+    const notaRelleno = 'El relleno se congela en tres porciones; la masa de empanadillas hace falta cada día.';
+    if (!normalizarTextoFase2(empanadillas.notas).includes(normalizarTextoFase2(notaRelleno))) {
+      empanadillas.notas = String(empanadillas.notas || '').trim()
+        ? String(empanadillas.notas).trim() + '\n' + notaRelleno
+        : notaRelleno;
+      resumen.correcciones++;
+    }
+  }
+
+  // Etiquetas de las recetas actuales, en una línea al final de las notas.
+  Object.entries(ETIQUETAS_FASE2).forEach(([nombre, etiquetas]) => {
+    const receta = buscarReceta(nombre);
+    if (!receta) return;
+    const presentes = new Set((String(receta.notas || '').match(/#[a-z0-9-]+/gi) || []).map(e => e.toLowerCase()));
+    const faltan = etiquetas.split(' ').filter(e => !presentes.has(e.toLowerCase()));
+    if (!faltan.length) return;
+    receta.notas = String(receta.notas || '').trim()
+      ? String(receta.notas).trim() + '\n' + faltan.join(' ')
+      : faltan.join(' ');
+    resumen.etiquetas++;
+  });
+
   // Recetas nuevas aprobadas, sin duplicar por nombre.
   RECETAS_FASE2.forEach(recetaNueva => {
     if (buscarReceta(recetaNueva.nombre)) {
@@ -2520,9 +2625,10 @@ async function importarRecetasFase2() {
   }
   const confirmado = confirm(
     'Se aplicará de una vez la importación de la fase 2:\n\n' +
-    '• 17 recetas nuevas (sin la crema de calabaza; el pollo al curry sí entra)\n' +
+    '• 18 recetas nuevas (sin la crema de calabaza; el pollo al curry y el potaje de berzas sí entran)\n' +
     '• Correcciones en Tortilla de patata, Salmón al horno y Shawarma\n' +
     '• Instrucciones de elaboración en las recetas que no las tienen\n' +
+    '• Etiquetas para el generador en las recetas actuales\n' +
     '• Altas en stock de los ingredientes nuevos que falten\n\n' +
     'Si ya se importó antes, no se duplicará nada. ¿Seguir?'
   );
@@ -2535,7 +2641,7 @@ async function importarRecetasFase2() {
 
   const resultado = aplicarImportacionFase2(state.recetas, state.stock);
   const r = resultado.resumen;
-  if (!r.nuevas && !r.correcciones && !r.instrucciones && !r.altasStock) {
+  if (!r.nuevas && !r.correcciones && !r.instrucciones && !r.etiquetas && !r.reutilizable && !r.altasStock) {
     showToast('La importación de la fase 2 ya estaba aplicada');
     return;
   }
@@ -2558,7 +2664,7 @@ async function importarRecetasFase2() {
     ]);
     if (results.every(Boolean)) {
       limpiarCambios();
-      showToast(`Fase 2 importada ✓ ${r.nuevas} recetas nuevas, ${r.correcciones} correcciones y ${r.instrucciones} instrucciones`, 'success');
+      showToast(`Fase 2 importada ✓ ${r.nuevas} recetas nuevas, ${r.correcciones} correcciones, ${r.instrucciones} instrucciones y etiquetas en ${r.etiquetas} recetas`, 'success');
     } else {
       marcarCambios();
       showToast('No se pudo guardar todo en Sheets. Los cambios quedan sin guardar; revisa el token y vuelve a intentarlo.', 'error');
