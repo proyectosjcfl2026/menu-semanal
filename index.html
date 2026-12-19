@@ -345,6 +345,20 @@
     cursor: pointer;
   }
   .menu-slot-empty:hover { color: var(--terracotta); }
+  .comensales-btn {
+    float: right;
+    border: 1px solid var(--gray-light);
+    background: var(--cream);
+    color: var(--gray-mid);
+    border-radius: 999px;
+    padding: 1px 7px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    cursor: pointer;
+    line-height: 1.5;
+  }
+  .comensales-btn:hover { color: var(--terracotta); border-color: var(--terracotta); }
+  .shopping-detalle { font-size: 0.72rem; color: var(--gray-mid); margin-top: 2px; line-height: 1.35; }
   .reutilizable-badge {
     display: inline-block;
     width: 8px;
@@ -657,6 +671,7 @@
           <button class="btn btn-sage" onclick="marcarCompraRealizada()">✅ Compra realizada</button>
         </div>
       </div>
+      <p style="font-size:0.82rem;color:var(--gray-mid);margin-bottom:12px;">Cantidades escaladas por comensales de cada hueco (👥 en la tarjeta del día; las recetas se entienden para 4). Lo reutilizado no se cuenta dos veces.</p>
       <div id="compra-container">
         <div class="loading-state">⏳ Cargando tu menú…</div>
       </div>
@@ -966,6 +981,7 @@ let state = {
   editandoRecetaId: null,
   menuCole: null,
   sabadoSemana: null,
+  comensales: {},
 };
 
 // ═══════════════════════════════════════════════════════
@@ -1061,6 +1077,7 @@ function guardarConfigLocal() {
 document.addEventListener('DOMContentLoaded', () => {
   cargarConfigLocal();
   cargarMenuCole();
+  cargarComensales();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -1130,7 +1147,7 @@ function renderMenuGrid() {
     col.innerHTML = `
       <div class="menu-day-header ${esFinDe ? 'weekend' : ''}">${DIAS_CORTOS[i]} ${fechaDia.getDate()}/${fechaDia.getMonth() + 1}</div>
       <div class="menu-slot" onclick="abrirModalSlot('${dia}','comida')">
-  <div class="menu-slot-label">🌞 Comida</div>
+  <div class="menu-slot-label">🌞 Comida <button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','comida')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, 'comida')}</button></div>
 
   ${recetaComida
     ? `
@@ -1166,7 +1183,7 @@ function renderMenuGrid() {
 </div>
 
 <div class="menu-slot" onclick="abrirModalSlot('${dia}','cena')">
-  <div class="menu-slot-label">🌙 Cena</div>
+  <div class="menu-slot-label">🌙 Cena <button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','cena')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, 'cena')}</button></div>
 
   ${recetaCena
     ? `
@@ -1476,6 +1493,7 @@ function cambiarSabadoSemana(valor) {
   document.getElementById('semana-sabado').value = state.sabadoSemana;
   renderSemanaLabel();
   renderMenuGrid();
+  generarListaCompra();
 }
 function escHtmlCole(texto) {
   return String(texto || '').replace(/[&<>"']/g,
@@ -3392,6 +3410,151 @@ async function guardarStock() {
   }
 }
 
+/* INICIO_COMENSALES_FASE2 */
+// ═══════════════════════════════════════════════════════
+// COMENSALES POR HUECO Y COMPRA ESCALADA (fase 2)
+// Las cantidades de receta se entienden para 4 comensales
+// (familia). Cada hueco escala según sus comensales: por
+// defecto sábado y domingo 4/4, y de lunes a viernes comida
+// 2 (solo adultos, niños en el cole) y cena 4.
+// Lo reutilizado no se compra dos veces: sus raciones se
+// suman al hueco donde se cocina (domingo 4 + martes 2 =
+// cocinar 6 raciones el domingo, ×1,5) y el hueco reutilizado
+// no añade compra. El miércoles de congelado tampoco añade
+// si esa receta ya se cocina en otro hueco de la semana; si
+// no consta origen, cuenta una vez escalado a sus comensales.
+// ═══════════════════════════════════════════════════════
+const DIAS_COMENSALES = ['Sábado','Domingo','Lunes','Martes','Miércoles','Jueves','Viernes'];
+const COMENSALES_BASE_RECETA = 4;
+
+function comensalesDefecto(dia, turno) {
+  if (dia === 'Sábado' || dia === 'Domingo' || turno === 'cena') return 4;
+  return 2;
+}
+function comensalesHueco(comensalesSemana, dia, turno) {
+  const guardado = comensalesSemana && comensalesSemana[dia + '_' + turno];
+  const n = parseInt(guardado, 10);
+  return (n >= 1 && n <= 12) ? n : comensalesDefecto(dia, turno);
+}
+
+// Redondeo sensato por unidad. necesario: al múltiplo más
+// cercano; aComprar (haciaArriba): siempre hacia arriba para
+// no quedarse corto. Nunca redondea una cantidad positiva a 0.
+//   g / ml:  ≤100 → 10 · ≤1000 → 25 · >1000 → 50
+//   kg / l:  0,05
+//   unidades, rebanadas, dientes, ramas, tsp, tbsp,
+//   puñados y resto: 0,5
+function redondearCantidadCompra(cantidad, unidad, haciaArriba) {
+  const n = parseFloat(cantidad) || 0;
+  if (n <= 0) return 0;
+  const u = String(unidad || '').toLowerCase();
+  let paso;
+  if (u === 'g' || u === 'ml') paso = n <= 100 ? 10 : (n <= 1000 ? 25 : 50);
+  else if (u === 'kg' || u === 'l') paso = 0.05;
+  else paso = 0.5;
+  const redondeado = (haciaArriba ? Math.ceil(n / paso - 1e-9) : Math.round(n / paso)) * paso;
+  return Math.max(paso, Math.round(redondeado * 100) / 100);
+}
+
+// Necesidades de compra escaladas a partir del menú.
+// Devuelve [{ nombre, cantidad, cantidadExacta, unidad, detalle }]
+// con detalle por hueco de cocina: { receta, hueco, raciones, cantidad }.
+function calcularNecesidadesCompra(menu, recetas, comensalesSemana) {
+  const porId = {};
+  (recetas || []).forEach(r => { porId[r.id] = r; });
+  const huecos = [];
+  DIAS_COMENSALES.forEach(dia => ['comida', 'cena'].forEach(turno => {
+    const clave = dia + '_' + turno;
+    const slot = menu && menu[clave];
+    if (slot && slot.receta_id && porId[slot.receta_id]) {
+      huecos.push({ clave, dia, turno, slot, receta: porId[slot.receta_id],
+        comensales: comensalesHueco(comensalesSemana, dia, turno) });
+    }
+  }));
+  const porClave = {};
+  huecos.forEach(h => { porClave[h.clave] = h; });
+
+  // Origen de cada hueco reutilizado: el hueco donde se cocina.
+  // Sin origen en el menú, el propio hueco cuenta una vez.
+  function origenDe(h) {
+    if (h.slot.reutilizable_de) {
+      const origen = porClave[h.slot.reutilizable_de];
+      if (origen && origen !== h && origen.receta.id === h.receta.id) return origen;
+      return h;
+    }
+    // Miércoles de congelado: si la receta se cocina en otro
+    // hueco de la semana, ese es su origen y no se compra otra vez.
+    if (h.dia === 'Miércoles' && h.turno === 'comida') {
+      const otro = huecos.find(o => o !== h && o.receta.id === h.receta.id && !o.slot.reutilizable_de);
+      if (otro) return otro;
+    }
+    return h;
+  }
+
+  // Raciones a cocinar en cada hueco de origen.
+  const racionesPorOrigen = {};
+  huecos.forEach(h => {
+    let origen = origenDe(h);
+    let guard = 0;
+    while (origen !== h && origenDe(origen) !== origen && guard++ < 14) origen = origenDe(origen);
+    racionesPorOrigen[origen.clave] = (racionesPorOrigen[origen.clave] || 0) + h.comensales;
+  });
+
+  const necesidades = {};
+  huecos.forEach(h => {
+    const raciones = racionesPorOrigen[h.clave];
+    if (!raciones) return; // hueco reutilizado: ya contado en su origen
+    const factor = raciones / COMENSALES_BASE_RECETA;
+    (h.receta.ingredientes || []).forEach(ing => {
+      const cantidad = (parseFloat(ing.cantidad) || 0) * factor;
+      if (cantidad <= 0) return;
+      const key = String(ing.nombre || '').toLowerCase();
+      if (!key) return;
+      if (!necesidades[key]) {
+        necesidades[key] = { nombre: ing.nombre, cantidadExacta: 0, unidad: ing.unidad, detalle: [] };
+      }
+      necesidades[key].cantidadExacta += cantidad;
+      necesidades[key].detalle.push({
+        receta: h.receta.nombre,
+        hueco: h.dia + ' ' + h.turno,
+        raciones,
+        cantidad: Math.round(cantidad * 100) / 100,
+      });
+    });
+  });
+
+  return Object.values(necesidades).map(n => ({
+    nombre: n.nombre,
+    cantidadExacta: Math.round(n.cantidadExacta * 100) / 100,
+    cantidad: redondearCantidadCompra(n.cantidadExacta, n.unidad, false),
+    unidad: n.unidad,
+    detalle: n.detalle,
+  }));
+}
+/* FIN_COMENSALES_FASE2 */
+
+// ── Comensales: estado en este navegador, por semana ──
+const COMENSALES_KEY = 'menu_comensales_semana';
+function cargarComensales() {
+  try {
+    const raw = localStorage.getItem(COMENSALES_KEY);
+    state.comensales = raw ? JSON.parse(raw) : {};
+  } catch(e) { state.comensales = {}; }
+}
+function comensalesSemanaActual() {
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  return (state.comensales && state.comensales[sabado]) || {};
+}
+function alternarComensales(dia, turno) {
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (!state.comensales[sabado]) state.comensales[sabado] = {};
+  const actual = comensalesHueco(state.comensales[sabado], dia, turno);
+  state.comensales[sabado][dia + '_' + turno] = actual === 2 ? 4 : 2;
+  try { localStorage.setItem(COMENSALES_KEY, JSON.stringify(state.comensales)); } catch(e) {}
+  renderMenuGrid();
+  generarListaCompra();
+}
+
 // ═══════════════════════════════════════════════════════
 // LISTA DE COMPRA
 // ═══════════════════════════════════════════════════════
@@ -3399,36 +3562,9 @@ function generarListaCompra(opciones = {}) {
   const manual = !!opciones.manual;
   const compradosPrevios = {};
   (state.listaCompra || []).forEach(i => { if (i.comprado) compradosPrevios[i.nombre.toLowerCase()] = true; });
-  const necesidades = {};
-  const conteoRecetas = {};
+  const necesidades = calcularNecesidadesCompra(state.menu, state.recetas, comensalesSemanaActual());
 
-  // Contar cuántas veces aparece cada receta en el menú
-  Object.values(state.menu).forEach(slot => {
-    if (!slot || !slot.receta_id) return;
-    conteoRecetas[slot.receta_id] = (conteoRecetas[slot.receta_id] || 0) + 1;
-  });
-
-  Object.entries(conteoRecetas).forEach(([recetaId, veces]) => {
-    const receta = state.recetas.find(r => r.id === recetaId);
-    if (!receta) return;
-
-    const esReutilizable = receta.reutilizable !== 'no';
-    const cocinados = esReutilizable ? Math.ceil(veces / 2) : veces;
-
-    (receta.ingredientes || []).forEach(ing => {
-      const key = ing.nombre.toLowerCase();
-      if (!necesidades[key]) {
-        necesidades[key] = {
-          nombre: ing.nombre,
-          cantidad: 0,
-          unidad: ing.unidad
-        };
-      }
-      necesidades[key].cantidad += (ing.cantidad || 0) * cocinados;
-    });
-  });
-
-  state.listaCompra = Object.values(necesidades)
+  state.listaCompra = necesidades
     .map(n => {
       const stock = state.stock.find(
         s => s.ingrediente.toLowerCase() === n.nombre.toLowerCase()
@@ -3438,8 +3574,9 @@ function generarListaCompra(opciones = {}) {
         nombre: n.nombre,
         necesario: n.cantidad,
         disponible,
-        aComprar: Math.max(0, n.cantidad - disponible),
+        aComprar: redondearCantidadCompra(Math.max(0, n.cantidad - disponible), n.unidad, true),
         unidad: n.unidad,
+        detalle: n.detalle,
         comprado: !!compradosPrevios[n.nombre.toLowerCase()]
       };
     })
@@ -3477,10 +3614,14 @@ function renderListaCompra() {
     html += `<ul class="shopping-list">`;
     hayQueComprar.forEach((item, i) => {
       const idx = state.listaCompra.indexOf(item);
+      const detalle = (item.detalle && (item.detalle.length > 1 || item.detalle[0].raciones !== COMENSALES_BASE_RECETA))
+        ? `<div class="shopping-detalle">${item.detalle.map(d =>
+            `${escHtmlCole(d.receta)} · ${d.hueco} 👥${d.raciones}: ${formatCantidad(d.cantidad)} ${item.unidad}`).join('<br>')}</div>`
+        : '';
       html += `
         <li class="shopping-item ${item.comprado ? 'checked' : ''}">
           <input type="checkbox" ${item.comprado ? 'checked' : ''} onchange="toggleComprado(${idx})">
-          <span>${item.nombre}</span>
+          <span>${item.nombre}${detalle}</span>
           <span class="shopping-need">${formatCantidad(item.aComprar)} ${item.unidad}</span>
         </li>
       `;
