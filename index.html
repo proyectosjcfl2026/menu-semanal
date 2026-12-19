@@ -3807,6 +3807,14 @@ function generarListaCompra(opciones = {}) {
   if (manual) showToast('Lista de la compra actualizada ✓', 'success');
 }
 
+// Desglose por plato/hueco de un ingrediente de la compra: se muestra
+// siempre, también si viene de un solo hueco y sin escalar (Jacobo, 19-12-2026).
+function detalleCompraHtml(item) {
+  if (!item.detalle || item.detalle.length === 0) return '';
+  return `<div class="shopping-detalle">${item.detalle.map(d =>
+    `${escHtmlCole(d.receta)} · ${d.hueco} 👥${d.raciones}/${d.base}: ${formatCantidad(d.cantidad)} ${item.unidad}`).join('<br>')}</div>`;
+}
+
 function renderListaCompra() {
   const cont = document.getElementById('compra-container');
   const items = state.listaCompra;
@@ -3832,10 +3840,7 @@ function renderListaCompra() {
     html += `<ul class="shopping-list">`;
     hayQueComprar.forEach((item, i) => {
       const idx = state.listaCompra.indexOf(item);
-      const detalle = (item.detalle && (item.detalle.length > 1 || item.detalle[0].raciones !== item.detalle[0].base))
-        ? `<div class="shopping-detalle">${item.detalle.map(d =>
-            `${escHtmlCole(d.receta)} · ${d.hueco} 👥${d.raciones}/${d.base}: ${formatCantidad(d.cantidad)} ${item.unidad}`).join('<br>')}</div>`
-        : '';
+      const detalle = detalleCompraHtml(item);
       html += `
         <li class="shopping-item ${item.comprado ? 'checked' : ''}">
           <input type="checkbox" ${item.comprado ? 'checked' : ''} onchange="toggleComprado(${idx})">
@@ -3854,7 +3859,7 @@ function renderListaCompra() {
       html += `
         <li class="shopping-item" style="opacity:0.6">
           <span>✓</span>
-          <span>${item.nombre}</span>
+          <span>${item.nombre}${detalleCompraHtml(item)}</span>
           <span class="shopping-need" style="color:var(--sage)">${formatCantidad(item.disponible)} ${item.unidad}</span>
         </li>
       `;
