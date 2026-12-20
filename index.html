@@ -345,6 +345,11 @@
     cursor: pointer;
   }
   .menu-slot-empty:hover { color: var(--terracotta); }
+  .perfil-tabla { width:100%; border-collapse:collapse; font-size:0.82rem; }
+  .perfil-tabla th, .perfil-tabla td { padding:4px 2px; text-align:center; }
+  .perfil-tabla th:first-child, .perfil-tabla td:first-child { text-align:left; font-weight:600; white-space:nowrap; }
+  .perfil-tabla select { width:100%; min-width:0; padding:5px 2px; font-size:0.78rem; }
+  .perfil-dia-info { font-size:0.68rem; color:var(--gray-mid); margin-top:4px; line-height:1.5; }
   .comensales-btn, .hueco-btn {
     float: right;
     border: 1px solid var(--gray-light);
@@ -618,6 +623,12 @@
       </div>
       <div class="menu-grid" id="menu-grid"><div class="loading-state" style="grid-column:1/-1">⏳ Cargando tu menú…</div></div>
       <div id="generador-aviso" style="display:none;margin-top:12px;padding:10px 12px;border-radius:8px;background:#fff8e6;border:1px solid var(--gold);font-size:0.85rem;"></div>
+    </div>
+    <div class="card">
+      <details id="perfil-semana-detalle">
+        <summary style="cursor:pointer;font-weight:600;">🧑‍💻 Perfil de semana (teletrabajo y festivos)</summary>
+        <div id="perfil-semana" style="margin-top:12px;"></div>
+      </details>
     </div>
     <div class="card">
       <div class="card-title">📊 Resumen de la semana</div>
@@ -987,6 +998,7 @@ let state = {
   sabadoSemana: null,
   comensales: {},
   bloqueos: {},
+  perfilSemana: null,
 };
 
 // ═══════════════════════════════════════════════════════
@@ -1084,6 +1096,7 @@ document.addEventListener('DOMContentLoaded', () => {
   cargarMenuCole();
   cargarComensales();
   cargarBloqueos();
+  cargarPerfilSemana();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -1146,6 +1159,8 @@ function renderMenuGrid() {
     const fechas = fechasSemana(state.sabadoSemana || fechaISO(proximoSabado()));
     const fechaDia = fechaDesdeISO(fechas[dia]);
     const coleDia = menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado()))[dia];
+    const perfilDia = perfilSemanaActual().dias[dia];
+    const perfilHtml = perfilDia ? `<div class="perfil-dia-info">${escHtmlCole(textoPerfilDia(perfilDia))}</div>` : '';
     const coleHtml = coleDia
       ? `<div style="font-size:0.68rem;color:var(--gray-mid);margin-top:4px;">🎒 Cole: ${escHtmlCole(coleDia.primero.nombre)} + ${escHtmlCole(coleDia.segundo.nombre)}</div>`
       : '';
@@ -1153,6 +1168,7 @@ function renderMenuGrid() {
     col.className = 'menu-day';
     col.innerHTML = `
       <div class="menu-day-header ${esFinDe ? 'weekend' : ''}">${DIAS_CORTOS[i]} ${fechaDia.getDate()}/${fechaDia.getMonth() + 1}<button class="hueco-btn" title="Regenerar este día (respeta los candados)" onclick="event.stopPropagation(); regenerarDia('${dia}')">🎲 día</button></div>
+      ${perfilHtml}
       <div class="menu-slot ${estaBloqueado(dia, 'comida') && comidaSlot?.receta_id ? 'hueco-bloqueado' : ''}" onclick="abrirModalSlot('${dia}','comida')">
   <div class="menu-slot-label">🌞 Comida ${botonesHueco(dia, 'comida')}</div>
 
@@ -1500,6 +1516,8 @@ function cambiarSabadoSemana(valor) {
   try { localStorage.setItem(SEMANA_SABADO_KEY, state.sabadoSemana); } catch(e) {}
   document.getElementById('semana-sabado').value = state.sabadoSemana;
   renderSemanaLabel();
+  renderMenuCole();
+  renderPerfilSemana();
   renderMenuGrid();
   generarListaCompra();
 }
@@ -1553,7 +1571,9 @@ function guardarMenuColeImportado(resultado) {
     importadoEl: new Date().toISOString() };
   try { localStorage.setItem(MENU_COLE_KEY, JSON.stringify(state.menuCole)); } catch(e) {}
   renderMenuCole();
+  renderPerfilSemana();
   renderMenuGrid();
+  generarListaCompra();
   showToast('Menú del cole importado: ' + resultado.dias.length + ' días lectivos ✓', 'success');
   return true;
 }
@@ -1575,7 +1595,9 @@ function borrarMenuCole() {
   state.menuCole = null;
   try { localStorage.removeItem(MENU_COLE_KEY); } catch(e) {}
   renderMenuCole();
+  renderPerfilSemana();
   renderMenuGrid();
+  generarListaCompra();
   showToast('Menú del cole borrado');
 }
 // PDF.js se carga bajo demanda desde CDN solo cuando se importa un
@@ -1635,6 +1657,249 @@ async function importarMenuColePDF(input) {
   }
 }
 
+/* INICIO_PERFIL_SEMANA */
+// ═══════════════════════════════════════════════════════
+// PERFIL DE SEMANA (fase 2)
+// Patrón semanal editable por persona (fuera / teletrabajo /
+// libre, lunes a viernes) con excepciones por semana concreta,
+// guardado solo en este navegador. Jacobo sigue los festivos
+// laborales de Madrid capital y Marga los de Toledo capital:
+// un festivo marca a esa persona como libre salvo excepción
+// manual de esa semana. Los festivos van incrustados para
+// 2026 y 2027 (verificados en fuentes oficiales el 20-12-2026:
+// BOE, BOCM y BOP de Toledo; enlaces en el PR) y hay que
+// actualizarlos cada año añadiendo el año nuevo a esta tabla.
+// ═══════════════════════════════════════════════════════
+const DIAS_LABORABLES = ['Lunes','Martes','Miércoles','Jueves','Viernes'];
+const ESTADOS_PERFIL = ['fuera','teletrabajo','libre'];
+const PATRON_PERFIL_DEFECTO = {
+  jacobo: { Lunes:'teletrabajo', Martes:'fuera', Miércoles:'fuera', Jueves:'teletrabajo', Viernes:'teletrabajo' },
+  marga:  { Lunes:'teletrabajo', Martes:'fuera', Miércoles:'fuera', Jueves:'teletrabajo', Viernes:'fuera' },
+};
+// Festivos laborales (nacionales + autonómicos + locales de la
+// capital). Actualizar cada año: añadir 2028, 2029... aquí.
+const FESTIVOS_LABORALES = {
+  madrid: {
+    '2026-01-01':'Año Nuevo', '2026-01-06':'Epifanía del Señor',
+    '2026-04-02':'Jueves Santo', '2026-04-03':'Viernes Santo',
+    '2026-05-01':'Fiesta del Trabajo', '2026-05-02':'Fiesta de la Comunidad de Madrid',
+    '2026-05-15':'San Isidro Labrador', '2026-08-15':'Asunción de la Virgen',
+    '2026-10-12':'Fiesta Nacional de España', '2026-11-02':'Todos los Santos (traslado)',
+    '2026-11-09':'Nuestra Señora de la Almudena', '2026-12-07':'Día de la Constitución (traslado)',
+    '2026-12-08':'Inmaculada Concepción', '2026-12-25':'Natividad del Señor',
+    '2027-01-01':'Año Nuevo', '2027-01-06':'Epifanía del Señor',
+    '2027-03-19':'San José', '2027-03-25':'Jueves Santo', '2027-03-26':'Viernes Santo',
+    '2027-05-01':'Fiesta del Trabajo', '2027-05-15':'San Isidro Labrador',
+    '2027-08-16':'Asunción de la Virgen (traslado)', '2027-10-12':'Fiesta Nacional de España',
+    '2027-11-01':'Todos los Santos', '2027-11-09':'Nuestra Señora de la Almudena',
+    '2027-12-06':'Día de la Constitución Española', '2027-12-08':'Inmaculada Concepción',
+    '2027-12-25':'Natividad del Señor',
+  },
+  toledo: {
+    '2026-01-01':'Año Nuevo', '2026-01-06':'Epifanía del Señor',
+    '2026-01-23':'Fiesta local de Toledo', '2026-04-02':'Jueves Santo',
+    '2026-04-03':'Viernes Santo', '2026-04-06':'Lunes de Pascua',
+    '2026-05-01':'Fiesta del Trabajo', '2026-06-04':'Corpus Christi',
+    '2026-08-15':'Asunción de la Virgen', '2026-10-12':'Fiesta Nacional de España',
+    '2026-11-02':'Todos los Santos (día siguiente)', '2026-11-26':'Fiesta local de Toledo',
+    '2026-12-08':'Inmaculada Concepción', '2026-12-25':'Natividad del Señor',
+    '2027-01-01':'Año Nuevo', '2027-01-06':'Epifanía del Señor',
+    '2027-03-19':'Fiesta local de Toledo', '2027-03-25':'Jueves Santo',
+    '2027-03-26':'Viernes Santo', '2027-03-29':'Fiesta local de Toledo',
+    '2027-05-01':'Fiesta del Trabajo', '2027-05-27':'Corpus Christi',
+    '2027-05-31':'Día de Castilla-La Mancha', '2027-10-12':'Fiesta Nacional de España',
+    '2027-11-01':'Todos los Santos', '2027-12-06':'Día de la Constitución Española',
+    '2027-12-08':'Inmaculada Concepción', '2027-12-25':'Natividad del Señor',
+  },
+};
+const CIUDAD_FESTIVOS = { jacobo:'madrid', marga:'toledo' };
+
+function normalizarPerfilSemana(guardado) {
+  const patron = {};
+  for (const persona of ['jacobo','marga']) {
+    patron[persona] = {};
+    for (const dia of DIAS_LABORABLES) {
+      const v = guardado && guardado.patron && guardado.patron[persona] &&
+        guardado.patron[persona][dia];
+      patron[persona][dia] = ESTADOS_PERFIL.includes(v) ? v : PATRON_PERFIL_DEFECTO[persona][dia];
+    }
+  }
+  const excepciones = {};
+  const exc = (guardado && guardado.excepciones) || {};
+  for (const [sabado, porPersona] of Object.entries(exc)) {
+    for (const persona of ['jacobo','marga']) {
+      for (const dia of DIAS_LABORABLES) {
+        const v = porPersona && porPersona[persona] && porPersona[persona][dia];
+        if (ESTADOS_PERFIL.includes(v)) {
+          if (!excepciones[sabado]) excepciones[sabado] = {};
+          if (!excepciones[sabado][persona]) excepciones[sabado][persona] = {};
+          excepciones[sabado][persona][dia] = v;
+        }
+      }
+    }
+  }
+  return { patron, excepciones };
+}
+
+// ¿Hay cole ese día? true con menú importado para la fecha;
+// false si hay menú del mes de esa fecha (o la fecha cae entre
+// el primer y el último día importado) y no hay menú: no
+// lectivo, los niños comen en casa. null si no se sabe (sin
+// menú importado de ese mes): se mantiene el comportamiento
+// de siempre.
+function coleEseDia(menuCole, fecha) {
+  if (!menuCole || !Array.isArray(menuCole.dias) || !menuCole.dias.length) return null;
+  if (menuCole.dias.some(d => d.fecha === fecha)) return true;
+  const mesFecha = fecha.slice(0, 7);
+  const mesMenu = menuCole.anio + '-' + String(menuCole.mes).padStart(2, '0');
+  const fechas = menuCole.dias.map(d => d.fecha).sort();
+  if (mesFecha === mesMenu || (fecha >= fechas[0] && fecha <= fechas[fechas.length - 1])) return false;
+  return null;
+}
+
+// Perfil efectivo de la semana del sábado dado: estado de cada
+// persona por día laborable (excepción > festivo > patrón),
+// festivos, cole y el día del resto del domingo (el primer día
+// en que los dos están fuera sin pasar del martes —la nevera
+// aguanta domingo→martes— o el martes por defecto).
+function perfilDeSemana(perfilGuardado, sabadoISO, menuCole) {
+  const perfil = normalizarPerfilSemana(perfilGuardado);
+  const fechas = fechasSemana(sabadoISO);
+  const excepciones = perfil.excepciones[sabadoISO] || {};
+  const dias = {};
+  for (const dia of DIAS_LABORABLES) {
+    const fecha = fechas[dia];
+    const info = { fecha, festivoMadrid: FESTIVOS_LABORALES.madrid[fecha] || null,
+      festivoToledo: FESTIVOS_LABORALES.toledo[fecha] || null };
+    for (const persona of ['jacobo','marga']) {
+      const excepcion = excepciones[persona] && excepciones[persona][dia];
+      const festivo = FESTIVOS_LABORALES[CIUDAD_FESTIVOS[persona]][fecha];
+      info[persona] = excepcion || (festivo ? 'libre' : perfil.patron[persona][dia]);
+      info[persona + 'Excepcion'] = !!excepcion;
+    }
+    info.ambosFuera = info.jacobo === 'fuera' && info.marga === 'fuera';
+    info.algunoEnCasa = !info.ambosFuera;
+    info.cole = coleEseDia(menuCole, fecha);
+    info.sinCole = info.cole === false;
+    dias[dia] = info;
+  }
+  const restoDomingo = dias['Lunes'].ambosFuera ? 'Lunes' : 'Martes';
+  return { sabado: sabadoISO, dias, restoDomingo };
+}
+
+function textoPerfilDia(info) {
+  if (!info) return '';
+  const icono = { fuera:'🏢 fuera', teletrabajo:'🏠 teletrabajo', libre:'🎉 libre' };
+  let texto = 'Jacobo ' + icono[info.jacobo] + ' · Marga ' + icono[info.marga];
+  if (info.festivoMadrid && info.festivoMadrid === info.festivoToledo)
+    texto += ' · Festivo Madrid y Toledo: ' + info.festivoMadrid;
+  else {
+    if (info.festivoMadrid) texto += ' · Festivo Madrid: ' + info.festivoMadrid;
+    if (info.festivoToledo) texto += ' · Festivo Toledo: ' + info.festivoToledo;
+  }
+  if (info.sinCole) texto += ' · 🎒 Sin cole: niños en casa';
+  return texto;
+}
+/* FIN_PERFIL_SEMANA */
+
+// ── Perfil de semana: estado en este navegador y editor ──
+const PERFIL_SEMANA_KEY = 'menu_perfil_semana';
+function cargarPerfilSemana() {
+  try {
+    const raw = localStorage.getItem(PERFIL_SEMANA_KEY);
+    state.perfilSemana = normalizarPerfilSemana(raw ? JSON.parse(raw) : null);
+  } catch(e) { state.perfilSemana = normalizarPerfilSemana(null); }
+  renderPerfilSemana();
+}
+function guardarPerfilSemana() {
+  state.perfilSemana = normalizarPerfilSemana(state.perfilSemana);
+  try { localStorage.setItem(PERFIL_SEMANA_KEY, JSON.stringify(state.perfilSemana)); } catch(e) {}
+  renderPerfilSemana();
+  renderMenuGrid();
+  generarListaCompra();
+}
+function perfilSemanaActual() {
+  return perfilDeSemana(state.perfilSemana,
+    state.sabadoSemana || fechaISO(proximoSabado()), state.menuCole);
+}
+function cambiarPatronPerfil(persona, dia, valor) {
+  if (!state.perfilSemana) state.perfilSemana = normalizarPerfilSemana(null);
+  state.perfilSemana.patron[persona][dia] = valor;
+  guardarPerfilSemana();
+}
+function cambiarExcepcionPerfil(persona, dia, valor) {
+  if (!state.perfilSemana) state.perfilSemana = normalizarPerfilSemana(null);
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (!state.perfilSemana.excepciones[sabado]) state.perfilSemana.excepciones[sabado] = {};
+  if (!state.perfilSemana.excepciones[sabado][persona])
+    state.perfilSemana.excepciones[sabado][persona] = {};
+  if (valor) state.perfilSemana.excepciones[sabado][persona][dia] = valor;
+  else delete state.perfilSemana.excepciones[sabado][persona][dia];
+  guardarPerfilSemana();
+}
+function restablecerPatronPerfil() {
+  if (!confirm('¿Restablecer el patrón semanal a los valores por defecto? Las excepciones de semanas concretas se conservan.')) return;
+  state.perfilSemana = normalizarPerfilSemana(
+    { excepciones: state.perfilSemana && state.perfilSemana.excepciones });
+  guardarPerfilSemana();
+}
+function quitarExcepcionesSemana() {
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (state.perfilSemana && state.perfilSemana.excepciones[sabado]) {
+    delete state.perfilSemana.excepciones[sabado];
+    guardarPerfilSemana();
+  }
+}
+function opcionesEstadoPerfil(seleccionado, conAutomatico) {
+  const etiquetas = { fuera:'🏢 Fuera', teletrabajo:'🏠 Teletrabajo', libre:'🎉 Libre' };
+  let html = conAutomatico
+    ? `<option value=""${!seleccionado ? ' selected' : ''}>Automático</option>` : '';
+  for (const estado of ESTADOS_PERFIL) {
+    html += `<option value="${estado}"${seleccionado === estado ? ' selected' : ''}>${etiquetas[estado]}</option>`;
+  }
+  return html;
+}
+function tablaPerfilSemana(titulo, valorDe, alCambiar, conAutomatico) {
+  const cortos = { Lunes:'Lun', Martes:'Mar', Miércoles:'Mié', Jueves:'Jue', Viernes:'Vie' };
+  let html = `<p style="font-size:0.85rem;font-weight:600;margin:10px 0 4px;">${titulo}</p>` +
+    '<table class="perfil-tabla"><tr><th></th>' +
+    DIAS_LABORABLES.map(d => `<th>${cortos[d]}</th>`).join('') + '</tr>';
+  for (const [persona, nombre] of [['jacobo','Jacobo'],['marga','Marga']]) {
+    html += `<tr><td>${nombre}</td>` + DIAS_LABORABLES.map(dia =>
+      `<td><select aria-label="${nombre} ${dia}" onchange="${alCambiar}('${persona}','${dia}',this.value)">` +
+      opcionesEstadoPerfil(valorDe(persona, dia), conAutomatico) + '</select></td>').join('') + '</tr>';
+  }
+  return html + '</table>';
+}
+function renderPerfilSemana() {
+  const cont = document.getElementById('perfil-semana');
+  if (!cont) return;
+  const perfil = normalizarPerfilSemana(state.perfilSemana);
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  const excepciones = perfil.excepciones[sabado] || {};
+  const semana = perfilDeSemana(perfil, sabado, state.menuCole);
+  const festivosSemana = DIAS_LABORABLES.flatMap(dia => {
+    const info = semana.dias[dia];
+    const lista = [];
+    if (info.festivoMadrid) lista.push(dia + ' festivo en Madrid (' + info.festivoMadrid + ')');
+    if (info.festivoToledo) lista.push(dia + ' festivo en Toledo (' + info.festivoToledo + ')');
+    return lista;
+  });
+  cont.innerHTML =
+    '<p style="font-size:0.82rem;color:var(--gray-mid);">El generador usa este perfil: si al menos uno está en casa a mediodía, comida rápida de adultos; si los dos están fuera, resto/congelado sin cocinar y cena rápida. El resto del domingo va al primer día con los dos fuera (sin pasar del martes). Sin cole, los niños comen en casa (👥4 y comida familiar). Se guarda solo en este navegador.</p>' +
+    tablaPerfilSemana('Patrón semanal habitual',
+      (persona, dia) => perfil.patron[persona][dia], 'cambiarPatronPerfil', false) +
+    tablaPerfilSemana('Excepciones de esta semana (sábado ' + sabado + ')',
+      (persona, dia) => (excepciones[persona] && excepciones[persona][dia]) || '',
+      'cambiarExcepcionPerfil', true) +
+    '<p style="font-size:0.8rem;color:var(--gray-mid);margin-top:8px;">«Automático» = patrón, o libre si es festivo (Jacobo: Madrid capital; Marga: Toledo capital). Festivos incrustados de 2026 y 2027: hay que actualizarlos cada año.' +
+    (festivosSemana.length ? '<br>🎉 Esta semana: ' + escHtmlCole(festivosSemana.join(' · ')) + '.' : '') +
+    '</p>' +
+    '<div class="flex gap-8 flex-wrap" style="margin-top:8px;">' +
+    '<button class="btn btn-secondary btn-sm" onclick="restablecerPatronPerfil()">Restablecer patrón</button>' +
+    '<button class="btn btn-secondary btn-sm" onclick="quitarExcepcionesSemana()">Quitar excepciones de esta semana</button></div>';
+}
+
 /* INICIO_GENERADOR_FASE2 */
 // ═══════════════════════════════════════════════════════
 // GENERADOR CON ETIQUETAS (fase 2)
@@ -1668,8 +1933,12 @@ function etiquetasReceta(receta) {
   return tags;
 }
 
-// opciones (fase 2, bloqueos): { menuActual, bloqueados, soloHuecos,
-// domingoCenaDesbloqueada }. Sin opciones genera la semana entera como
+// opciones (fase 2, bloqueos y perfil): { menuActual, bloqueados,
+// soloHuecos, domingoCenaDesbloqueada, perfilSemana }. Sin perfil se
+// usa el esqueleto de siempre (martes resto, miércoles sin cocinar,
+// cenas rápidas martes y miércoles); con perfil, cada día laborable
+// se clasifica según quién esté en casa y si hay cole. Sin opciones
+// genera la semana entera como
 // antes. Los huecos bloqueados con receta se conservan tal cual y cuentan
 // para no repetir receta ni familia de cena; un hueco bloqueado pero vacío
 // no impide rellenarlo. Con soloHuecos, el resto de huecos queda fijo.
@@ -1695,9 +1964,18 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
   const menuActual = opciones.menuActual || {};
   const bloqueados = new Set(opciones.bloqueados || []);
   const soloHuecos = opciones.soloHuecos ? new Set(opciones.soloHuecos) : null;
-  // Regenerar el domingo arrastra el resto del martes si no está bloqueado.
-  if (soloHuecos && soloHuecos.has('Domingo_comida') && !bloqueados.has('Martes_comida')) {
-    soloHuecos.add('Martes_comida');
+  const perfil = opciones.perfilSemana || null;
+  const diaResto = (perfil && perfil.restoDomingo) || 'Martes';
+  const claveResto = diaResto + '_comida';
+  const infoDia = dia => (perfil && perfil.dias && perfil.dias[dia]) || null;
+  const ambosFuera = dia => {
+    const info = infoDia(dia);
+    return info ? !!info.ambosFuera : ['Martes','Miércoles'].includes(dia);
+  };
+  const sinCole = dia => { const info = infoDia(dia); return !!(info && info.sinCole); };
+  // Regenerar el domingo arrastra el resto si no está bloqueado.
+  if (soloHuecos && soloHuecos.has('Domingo_comida') && !bloqueados.has(claveResto)) {
+    soloHuecos.add(claveResto);
   }
   const esFijo = key => {
     const slot = menuActual[key];
@@ -1725,10 +2003,21 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
 
   // Recetas reservadas a su hueco: no entran en ningún otro.
   function permitidaEn(p, dia, turno) {
-    if (p.tags.has('comodin-congelado') && !(dia === 'Miércoles' && turno === 'comida')) return false;
+    // El tupper comodín solo entra en comidas sin cocinar: miércoles
+    // en el esqueleto clásico, o cualquier laborable con los dos
+    // fuera que no sea el día del resto ni día sin cole.
+    const huecoSinCocinar = turno === 'comida' && (perfil
+      ? ambosFuera(dia) && dia !== diaResto && !sinCole(dia)
+      : dia === 'Miércoles');
+    if (p.tags.has('comodin-congelado') && !huecoSinCocinar) return false;
     if (p.tags.has('fija-domingo') && !(dia === 'Domingo' && turno === 'cena')) return false;
     if (p.tags.has('domingo') && !(dia === 'Domingo' && turno === 'comida')) return false;
-    const huecoAdultos = turno === 'comida' && ['Lunes','Martes','Jueves','Viernes'].includes(dia);
+    // Comida rápida de adultos: laborable con cole y al menos uno en
+    // casa; el día del resto también la admite al regenerarlo solo.
+    const huecoAdultos = turno === 'comida' && !sinCole(dia) && (perfil
+      ? ['Lunes','Martes','Miércoles','Jueves','Viernes'].includes(dia) &&
+        (!ambosFuera(dia) || dia === diaResto)
+      : ['Lunes','Martes','Jueves','Viernes'].includes(dia));
     if (p.tags.has('adultos-rapida') && !huecoAdultos) return false;
     return true;
   }
@@ -1818,6 +2107,31 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
   const tiempoMax = min => p => p.tiempo !== null && p.tiempo <= min;
   const cualquiera = () => true;
 
+  // Niveles de la comida de un laborable según el perfil del día:
+  // sin cole → familiar; los dos fuera → resto/congelado sin
+  // cocinar; al menos uno en casa → rápida de adultos.
+  function nivelesComidaLaborable(dia, prefijo) {
+    const motivo = texto => prefijo ? prefijo + (texto ? '; ' + texto : '') : texto;
+    if (sinCole(dia)) return [
+      { motivo: motivo(''), filtro: conTag('sabado-rapido') },
+      { motivo: motivo('sin #sabado-rapido libre para la comida familiar: comida de hasta 60 min'), filtro: tiempoMax(60) },
+      { motivo: motivo('sin comida familiar corta libre: cualquier comida'), filtro: cualquiera },
+    ];
+    if (ambosFuera(dia) && dia !== diaResto) return [
+      { motivo: motivo(''), filtro: p => conTag('lote', 'congelable', 'comodin-congelado')(p) &&
+          (p.receta.reutilizable === 'si-congelado' || p.tags.has('comodin-congelado')) },
+      { motivo: motivo('sin lote congelable libre: lote o congelable aunque no conste reutilizable'), filtro: conTag('lote', 'congelable', 'comodin-congelado') },
+      { motivo: motivo('sin lote libre: reutilizable con congelación'), filtro: p => p.receta.reutilizable === 'si-congelado' },
+      { motivo: motivo('sin congelado libre: comida de hasta 20 min'), filtro: tiempoMax(20) },
+      { motivo: motivo('sin opción sin cocinar: cualquier comida'), filtro: cualquiera },
+    ];
+    return [
+      { motivo: motivo(''), filtro: conTag('adultos-rapida') },
+      { motivo: motivo('sin #adultos-rapida libre: comida de hasta 35 min'), filtro: tiempoMax(35) },
+      { motivo: motivo('sin comida corta libre: cualquier comida'), filtro: cualquiera },
+    ];
+  }
+
   // 1) Domingo de cuchara y tortilla fija: los huecos más escasos primero.
   const domingo = elegir('Domingo', 'comida', [
     { motivo: '', filtro: p => conTags('domingo', 'cuchara')(p) && p.receta.reutilizable === 'si-seguidos' },
@@ -1836,39 +2150,33 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
     ]);
   }
 
-  // 2) Martes comida: el resto del domingo, sin contar dos veces la compra.
-  const martesRegeneradoSolo = soloHuecos && soloHuecos.has('Martes_comida') &&
+  // 2) Resto del domingo (martes por defecto; lunes si ese día los
+  // dos están fuera), sin contar dos veces la compra.
+  const restoRegeneradoSolo = soloHuecos && soloHuecos.has(claveResto) &&
     !soloHuecos.has('Domingo_comida');
-  if (domingo && !esFijo('Martes_comida') && !martesRegeneradoSolo &&
-      (!soloHuecos || soloHuecos.has('Martes_comida') || soloHuecos.has('Domingo_comida'))) {
-    menu['Martes_comida'] = { receta_id: domingo.receta.id, reutilizable_de: 'Domingo_comida',
-      ...(menuActual['Martes_comida'] && menuActual['Martes_comida'].comentario
-        ? { comentario: menuActual['Martes_comida'].comentario } : {}) };
-  } else if (esFijo('Martes_comida')) {
-    // El martes bloqueado se conserva; si el domingo se ha regenerado, el
-    // resto ya no coincidirá y queda avisado.
+  if (domingo && !esFijo(claveResto) && !restoRegeneradoSolo &&
+      (!soloHuecos || soloHuecos.has(claveResto) || soloHuecos.has('Domingo_comida'))) {
+    menu[claveResto] = { receta_id: domingo.receta.id, reutilizable_de: 'Domingo_comida',
+      ...(menuActual[claveResto] && menuActual[claveResto].comentario
+        ? { comentario: menuActual[claveResto].comentario } : {}) };
+  } else if (esFijo(claveResto)) {
+    // El resto bloqueado se conserva; si el domingo se ha regenerado,
+    // ya no coincidirá y queda avisado.
     if (aRegenerar('Domingo_comida') && domingo &&
-        menu['Martes_comida'].receta_id !== domingo.receta.id) {
-      relajados.push({ dia: 'Martes', turno: 'comida',
-        motivo: 'martes bloqueado: el resto ya no coincide con el plato del domingo' });
+        menu[claveResto].receta_id !== domingo.receta.id) {
+      relajados.push({ dia: diaResto, turno: 'comida',
+        motivo: diaResto.toLowerCase() + ' bloqueado: el resto ya no coincide con el plato del domingo' });
     }
-  } else if (martesRegeneradoSolo) {
-    // Regenerar el martes a mediodía rompe el vínculo con el domingo.
-    elegir('Martes', 'comida', [
-      { motivo: 'se rompe el vínculo con el resto del domingo', filtro: conTag('adultos-rapida') },
-      { motivo: 'se rompe el vínculo con el resto del domingo; sin #adultos-rapida libre: comida de hasta 35 min', filtro: tiempoMax(35) },
-      { motivo: 'se rompe el vínculo con el resto del domingo: cualquier comida', filtro: cualquiera },
-    ]);
-    if (menu['Martes_comida'] && !relajados.some(r => r.dia === 'Martes' && r.turno === 'comida')) {
-      relajados.push({ dia: 'Martes', turno: 'comida',
+  } else if (restoRegeneradoSolo) {
+    // Regenerar el resto a mediodía rompe el vínculo con el domingo.
+    elegir(diaResto, 'comida',
+      nivelesComidaLaborable(diaResto, 'se rompe el vínculo con el resto del domingo'));
+    if (menu[claveResto] && !relajados.some(r => r.dia === diaResto && r.turno === 'comida')) {
+      relajados.push({ dia: diaResto, turno: 'comida',
         motivo: 'se rompe el vínculo con el resto del domingo' });
     }
   } else {
-    elegir('Martes', 'comida', [
-      { motivo: 'sin resto del domingo: comida rápida de adultos', filtro: conTag('adultos-rapida') },
-      { motivo: 'sin resto del domingo ni #adultos-rapida libre: comida de hasta 35 min', filtro: tiempoMax(35) },
-      { motivo: 'sin resto del domingo: cualquier comida', filtro: cualquiera },
-    ]);
+    elegir(diaResto, 'comida', nivelesComidaLaborable(diaResto, 'sin resto del domingo'));
   }
 
   // 3) Sábado comida rápida (piscina y compra por la mañana).
@@ -1879,27 +2187,21 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
     { motivo: 'sin comida rápida libre: cualquier comida', filtro: cualquiera },
   ]);
 
-  // 4) Comidas rápidas de adultos (lunes, jueves y viernes lectivos).
-  for (const dia of ['Lunes', 'Jueves', 'Viernes']) {
-    elegir(dia, 'comida', [
-      { motivo: '', filtro: conTag('adultos-rapida') },
-      { motivo: 'sin #adultos-rapida libre: comida de hasta 35 min', filtro: tiempoMax(35) },
-      { motivo: 'sin comida corta libre: cualquier comida', filtro: cualquiera },
-    ]);
+  // 4) Comidas laborables salvo el resto, las escasas primero:
+  // sin cocinar (los dos fuera), familiares (sin cole) y rápidas
+  // de adultos (al menos uno en casa). Con el patrón por defecto
+  // es el esqueleto de siempre: miércoles sin cocinar y lunes,
+  // jueves y viernes comida rápida de adultos.
+  const laborables = ['Lunes','Martes','Miércoles','Jueves','Viernes']
+    .filter(dia => dia !== diaResto);
+  const prioridadComida = dia => sinCole(dia) ? 1 : (ambosFuera(dia) ? 0 : 2);
+  for (const dia of [...laborables].sort((a, b) => prioridadComida(a) - prioridadComida(b))) {
+    elegir(dia, 'comida', nivelesComidaLaborable(dia, ''));
   }
 
-  // 5) Miércoles comida sin cocinar: lote/congelado (incluye el tupper).
-  elegir('Miércoles', 'comida', [
-    { motivo: '', filtro: p => conTag('lote', 'congelable', 'comodin-congelado')(p) &&
-        (p.receta.reutilizable === 'si-congelado' || p.tags.has('comodin-congelado')) },
-    { motivo: 'sin lote congelable libre: lote o congelable aunque no conste reutilizable', filtro: conTag('lote', 'congelable', 'comodin-congelado') },
-    { motivo: 'sin lote libre: reutilizable con congelación', filtro: p => p.receta.reutilizable === 'si-congelado' },
-    { motivo: 'sin congelado libre: comida de hasta 20 min', filtro: tiempoMax(20) },
-    { motivo: 'sin opción sin cocinar: cualquier comida', filtro: cualquiera },
-  ]);
-
-  // 6) Cenas rápidas de martes y miércoles (los dos trabajan fuera).
-  for (const dia of ['Martes', 'Miércoles']) {
+  // 5) Cenas rápidas los días con los dos fuera (martes y
+  // miércoles con el patrón por defecto).
+  for (const dia of laborables.concat(diaResto).filter(d => ambosFuera(d))) {
     elegir(dia, 'cena', [
       { motivo: '', filtro: conTag('cena-rapida') },
       { motivo: 'sin #cena-rapida libre: cena de hasta 30 min', filtro: tiempoMax(30) },
@@ -1913,8 +2215,10 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
     { motivo: 'sin #lote/#congelable libre el sábado noche: cena familiar', filtro: cualquiera },
   ]);
 
-  // 8) Cenas familiares de lunes, jueves y viernes (la pizza entra cualquier día).
-  for (const dia of ['Lunes', 'Jueves', 'Viernes']) {
+  // 8) Cenas familiares los días con al menos uno en casa (lunes,
+  // jueves y viernes con el patrón por defecto; la pizza entra
+  // cualquier día).
+  for (const dia of ['Lunes','Martes','Miércoles','Jueves','Viernes'].filter(d => !ambosFuera(d))) {
     elegir(dia, 'cena', [{ motivo: '', filtro: cualquiera }]);
   }
 
@@ -1972,7 +2276,7 @@ function alternarBloqueo(dia, turno) {
 }
 function botonesHueco(dia, turno) {
   const bloqueado = estaBloqueado(dia, turno);
-  return `<button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','${turno}')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, turno)}</button>` +
+  return `<button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','${turno}')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, turno, perfilSemanaActual())}</button>` +
     `<button class="hueco-btn" title="${bloqueado ? 'Bloqueado: tocar para desbloquear' : 'Bloquear este hueco al generar'}" onclick="event.stopPropagation(); alternarBloqueo('${dia}','${turno}')">${bloqueado ? '🔒' : '🔓'}</button>` +
     `<button class="hueco-btn" title="Regenerar solo este hueco" onclick="event.stopPropagation(); regenerarHueco('${dia}','${turno}')">🎲</button>`;
 }
@@ -1983,6 +2287,7 @@ function opcionesGenerador(soloHuecos) {
     bloqueados: clavesBloqueadas(),
     soloHuecos: soloHuecos || null,
     domingoCenaDesbloqueada: bloqueosSemanaActual()['Domingo_cena'] === false,
+    perfilSemana: perfilSemanaActual(),
   };
 }
 function aplicarGeneracion(resultado, mensaje) {
@@ -2003,12 +2308,13 @@ function regenerarHueco(dia, turno) {
     showToast('🔒 Hueco bloqueado: desbloquéalo para regenerarlo', 'error');
     return;
   }
-  if (dia === 'Domingo' && turno === 'comida' && estaBloqueado('Martes', 'comida') &&
-      state.menu['Martes_comida']?.receta_id &&
-      !confirm('El martes a mediodía está bloqueado: si regeneras el domingo, el resto del martes ya no coincidirá con el plato del domingo. ¿Seguir?')) return;
-  if (dia === 'Martes' && turno === 'comida' &&
-      state.menu['Martes_comida']?.reutilizable_de === 'Domingo_comida' &&
-      !confirm('El martes a mediodía es el resto del domingo. Regenerarlo rompe ese vínculo y elegirá una comida rápida de adultos. ¿Seguir?')) return;
+  const diaResto = perfilSemanaActual().restoDomingo;
+  if (dia === 'Domingo' && turno === 'comida' && estaBloqueado(diaResto, 'comida') &&
+      state.menu[diaResto + '_comida']?.receta_id &&
+      !confirm('El ' + diaResto.toLowerCase() + ' a mediodía está bloqueado: si regeneras el domingo, su resto ya no coincidirá con el plato del domingo. ¿Seguir?')) return;
+  if (dia === diaResto && turno === 'comida' &&
+      state.menu[diaResto + '_comida']?.reutilizable_de === 'Domingo_comida' &&
+      !confirm('El ' + diaResto.toLowerCase() + ' a mediodía es el resto del domingo. Regenerarlo rompe ese vínculo. ¿Seguir?')) return;
   const resultado = generarMenuConEtiquetas(state.recetas, Math.random,
     menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado())),
     opcionesGenerador([dia + '_' + turno]));
@@ -2024,12 +2330,13 @@ function regenerarDia(dia) {
     showToast('🔒 Los dos huecos del día están bloqueados', 'error');
     return;
   }
+  const diaResto = perfilSemanaActual().restoDomingo;
   if (dia === 'Domingo' && huecos.includes('Domingo_comida') &&
-      estaBloqueado('Martes', 'comida') && state.menu['Martes_comida']?.receta_id &&
-      !confirm('El martes a mediodía está bloqueado: si regeneras el domingo, el resto del martes ya no coincidirá con el plato del domingo. ¿Seguir?')) return;
-  if (dia === 'Martes' && huecos.includes('Martes_comida') &&
-      state.menu['Martes_comida']?.reutilizable_de === 'Domingo_comida' &&
-      !confirm('El martes a mediodía es el resto del domingo. Regenerar el día rompe ese vínculo y elegirá una comida rápida de adultos. ¿Seguir?')) return;
+      estaBloqueado(diaResto, 'comida') && state.menu[diaResto + '_comida']?.receta_id &&
+      !confirm('El ' + diaResto.toLowerCase() + ' a mediodía está bloqueado: si regeneras el domingo, su resto ya no coincidirá con el plato del domingo. ¿Seguir?')) return;
+  if (dia === diaResto && huecos.includes(diaResto + '_comida') &&
+      state.menu[diaResto + '_comida']?.reutilizable_de === 'Domingo_comida' &&
+      !confirm('El ' + diaResto.toLowerCase() + ' a mediodía es el resto del domingo. Regenerar el día rompe ese vínculo. ¿Seguir?')) return;
   const resultado = generarMenuConEtiquetas(state.recetas, Math.random,
     menuColePorDiaSemana(state.menuCole, state.sabadoSemana || fechaISO(proximoSabado())),
     opcionesGenerador(huecos));
@@ -3859,14 +4166,17 @@ function normalizarVinculosMenu(menu, recetas) {
   return vinculos;
 }
 
-function comensalesDefecto(dia, turno) {
+function comensalesDefecto(dia, turno, perfilSemana) {
   if (dia === 'Sábado' || dia === 'Domingo' || turno === 'cena') return 4;
+  // Día sin cole: Carmen y Lucas comen en casa.
+  const info = perfilSemana && perfilSemana.dias && perfilSemana.dias[dia];
+  if (info && info.sinCole) return 4;
   return 2;
 }
-function comensalesHueco(comensalesSemana, dia, turno) {
+function comensalesHueco(comensalesSemana, dia, turno, perfilSemana) {
   const guardado = comensalesSemana && comensalesSemana[dia + '_' + turno];
   const n = parseInt(guardado, 10);
-  return (n >= 1 && n <= 12) ? n : comensalesDefecto(dia, turno);
+  return (n >= 1 && n <= 12) ? n : comensalesDefecto(dia, turno, perfilSemana);
 }
 
 // Redondeo sensato por unidad. necesario: al múltiplo más
@@ -3891,7 +4201,7 @@ function redondearCantidadCompra(cantidad, unidad, haciaArriba) {
 // Necesidades de compra escaladas a partir del menú.
 // Devuelve [{ nombre, cantidad, cantidadExacta, unidad, detalle }]
 // con detalle por hueco de cocina: { receta, hueco, raciones, base, cantidad }.
-function calcularNecesidadesCompra(menu, recetas, comensalesSemana) {
+function calcularNecesidadesCompra(menu, recetas, comensalesSemana, perfilSemana) {
   const porId = {};
   (recetas || []).forEach(r => { porId[r.id] = r; });
   const huecos = [];
@@ -3900,7 +4210,7 @@ function calcularNecesidadesCompra(menu, recetas, comensalesSemana) {
     const slot = menu && menu[clave];
     if (slot && slot.receta_id && porId[slot.receta_id]) {
       huecos.push({ clave, dia, turno, slot, receta: porId[slot.receta_id],
-        comensales: comensalesHueco(comensalesSemana, dia, turno) });
+        comensales: comensalesHueco(comensalesSemana, dia, turno, perfilSemana) });
     }
   }));
   const porClave = {};
@@ -3983,7 +4293,7 @@ function comensalesSemanaActual() {
 function alternarComensales(dia, turno) {
   const sabado = state.sabadoSemana || fechaISO(proximoSabado());
   if (!state.comensales[sabado]) state.comensales[sabado] = {};
-  const actual = comensalesHueco(state.comensales[sabado], dia, turno);
+  const actual = comensalesHueco(state.comensales[sabado], dia, turno, perfilSemanaActual());
   state.comensales[sabado][dia + '_' + turno] = actual === 2 ? 4 : 2;
   try { localStorage.setItem(COMENSALES_KEY, JSON.stringify(state.comensales)); } catch(e) {}
   renderMenuGrid();
@@ -3997,7 +4307,7 @@ function generarListaCompra(opciones = {}) {
   const manual = !!opciones.manual;
   const compradosPrevios = {};
   (state.listaCompra || []).forEach(i => { if (i.comprado) compradosPrevios[i.nombre.toLowerCase()] = true; });
-  const necesidades = calcularNecesidadesCompra(state.menu, state.recetas, comensalesSemanaActual());
+  const necesidades = calcularNecesidadesCompra(state.menu, state.recetas, comensalesSemanaActual(), perfilSemanaActual());
 
   state.listaCompra = necesidades
     .map(n => {
