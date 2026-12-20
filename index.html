@@ -7,6 +7,7 @@
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
   :root {
+    color-scheme: light;
     --cream: #faf7f2;
     --warm-white: #fff9f0;
     --terracotta: #c4622d;
@@ -458,8 +459,15 @@
   .congelador-item { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--cream-dark); flex-wrap:wrap; }
   .congelador-item:last-child { border-bottom:none; }
   .congelador-viejo { color:#b3261e; font-weight:700; }
-  .captura-preview-linea { display:flex; gap:8px; align-items:center; margin:6px 0; }
-  .captura-preview-linea input[type="text"] { flex:1; }
+  .captura-preview-linea { display:flex; gap:10px; align-items:center; margin:8px 0; }
+  .captura-preview-linea input[type="checkbox"] {
+    width:22px; height:22px; flex:0 0 22px; padding:0; margin:0;
+    cursor:pointer; accent-color:var(--terracotta);
+  }
+  .captura-preview-linea input[type="text"] {
+    flex:1 1 auto; width:auto; min-width:0;
+    color:#2c2c2c; background:#fff9f0; color-scheme:light;
+  }
   @media print {
     .app-header, .nav-tabs, #config-banner, .no-print,
     section:not(#section-compra) { display:none !important; }
@@ -4960,22 +4968,41 @@ function importarExtrasTexto() {
 
 // Texto OCR de la captura → líneas de pendientes. Se corta en
 // «COMPLETADOS» (lo ya comprado no se importa) y se descarta
-// la interfaz de Alexa y de la barra de estado.
+// la interfaz de Alexa y de la barra de estado. Con la captura
+// real de Jacobo (20-12-2026) el OCR crudo da:
+//   13:50 E --- Ral E all Wir: Z: ED / < Compra y : / GET /
+//   Ordenar por: De la A alaZ Y / O Chicles bolsas / O pelador /
+//   O Yogures de Kétfir / COMPLETADOS / …
+// es decir: cabecera con símbolos, el botón azul «Añadir
+// Elemento» leído como «GET» y la casilla vacía como «O». Por
+// eso, si aparece «Ordenar por», solo se recoge lo de después.
 function lineasPendientesCapturaAlexa(texto) {
   const interfaz = [
-    /^compra$/, /^lista de la compra$/, /^anadir elemento$/,
-    /^ordenar por/, /^pregunta a alexa/, /^completados?$/,
+    /^compra\b/, /^lista de la compra\b/, /^anadir elemento\b/,
+    /^ordenar por\b/, /^pregunta a alexa\b/, /^completados?$/,
     /^\d{1,2}:\d{2}/, /wifi/, /^vo\b/, /^\d+\s*%$/,
     /^de la a a la z$/, /^elementos?$/, /^buscar$/,
   ];
+  const crudas = String(texto || '').split(/\r?\n/);
+  const desde = crudas.findIndex(l =>
+    /^ordenar por\b/.test(normalizarNombreCompra(l)));
   const lineas = [];
-  for (const cruda of String(texto || '').split(/\r?\n/)) {
-    const limpia = cruda.replace(/^[\s□☐☑✓○◯•·\-–—|]+/, '').trim();
+  const vistos = new Set();
+  for (const cruda of crudas.slice(desde >= 0 ? desde + 1 : 0)) {
+    // Fuera la casilla que el OCR lee como «O», «0)», «e,», «v»…
+    // y los símbolos sueltos de los bordes.
+    const limpia = cruda
+      .replace(/^[\s□☐☑✓✔○◯•·\-–—|<>()[\]]+/, '')
+      .replace(/^(?:[Oo0vV]|[a-záéíóúñ][,.)])\s*[)\]]?\s+/, '')
+      .replace(/[\s|<>]+$/, '')
+      .trim();
     const norm = normalizarNombreCompra(limpia);
     if (/^completados?\b/.test(norm)) break;
     if (!limpia || limpia.length < 3) continue;
     if (!/[a-záéíóúñ]/i.test(limpia)) continue;
     if (interfaz.some(re => re.test(norm))) continue;
+    if (vistos.has(norm)) continue;
+    vistos.add(norm);
     lineas.push(limpia);
   }
   return lineas;
@@ -5040,6 +5067,31 @@ function cargarTesseract() {
   }
   return tesseractCargado;
 }
+// Gris + umbral en un canvas: la captura de Alexa es texto blanco
+// sobre negro y el OCR acierta más con la imagen binarizada.
+// Si algo falla se devuelve el archivo tal cual.
+async function prepararCapturaParaOcr(archivo) {
+  try {
+    const bitmap = await createImageBitmap(archivo);
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(bitmap, 0, 0);
+    const datos = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    const px = datos.data;
+    for (let i = 0; i < px.length; i += 4) {
+      const gris = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2];
+      const v = gris > 140 ? 255 : 0;
+      px[i] = px[i + 1] = px[i + 2] = v;
+      px[i + 3] = 255;
+    }
+    ctx.putImageData(datos, 0, 0);
+    return canvas;
+  } catch(e) {
+    return archivo;
+  }
+}
 async function importarExtrasCaptura(input) {
   const archivo = input.files && input.files[0];
   input.value = '';
@@ -5050,12 +5102,14 @@ async function importarExtrasCaptura(input) {
   try {
     estado.textContent = '📸 Leyendo la captura en tu navegador… puede tardar unos segundos.';
     const Tesseract = await cargarTesseract();
-    const resultado = await Tesseract.recognize(archivo, 'spa');
+    const resultado = await Tesseract.recognize(
+      await prepararCapturaParaOcr(archivo), 'spa');
     const texto = resultado && resultado.data && resultado.data.text;
     const lineas = lineasPendientesCapturaAlexa(texto);
     if (!lineas.length) {
       estado.textContent = 'No se han reconocido pendientes en la captura. ' +
-        'Prueba con otra captura o importa pegando texto.';
+        'Haz la captura con la lista «Compra» de Alexa en pantalla, ' +
+        'sin recortar, o importa pegando texto.';
       return;
     }
     estado.textContent = 'Revisa los pendientes reconocidos (los «COMPLETADOS» ' +
