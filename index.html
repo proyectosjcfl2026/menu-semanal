@@ -444,6 +444,21 @@
     opacity: 0.6;
   }
   .shopping-need { margin-left: auto; font-weight: 600; color: var(--terracotta); font-size: 0.85rem; white-space: nowrap; }
+  .shopping-seccion { font-size:0.8rem; font-weight:700; color:var(--sage); margin:14px 0 4px; text-transform:uppercase; letter-spacing:0.5px; }
+  .shopping-seccion:first-of-type { margin-top:4px; }
+  .extra-badge { font-size:0.65rem; font-weight:700; color:var(--terracotta); border:1px solid var(--terracotta); border-radius:999px; padding:0 6px; margin-left:6px; white-space:nowrap; }
+  .extra-borrar { border:none; background:none; cursor:pointer; font-size:0.9rem; padding:2px 4px; }
+  .extras-form { display:flex; gap:8px; flex-wrap:wrap; }
+  .extras-form input[type="text"] { flex:2 1 160px; }
+  .extras-form input[type="text"].extra-cantidad { flex:1 1 90px; }
+  @media print {
+    .app-header, .nav-tabs, #config-banner, .no-print,
+    section:not(#section-compra) { display:none !important; }
+    .main { padding:0; }
+    .card { box-shadow:none; border:none; padding:0; }
+    .shopping-detalle { display:none; }
+    .shopping-item { break-inside:avoid; }
+  }
 
   /* ── MODAL ── */
   .modal-overlay {
@@ -724,8 +739,10 @@
     <div class="card">
       <div class="flex items-center justify-between flex-wrap gap-8 mb-16">
         <div class="card-title" style="margin-bottom:0">🛒 Lista de la compra</div>
-        <div class="flex gap-8 flex-wrap">
+        <div class="flex gap-8 flex-wrap no-print">
           <button class="btn btn-secondary" onclick="generarListaCompra({manual:true})">🔄 Recalcular</button>
+          <button class="btn btn-secondary" onclick="compartirListaCompra()">📤 Compartir</button>
+          <button class="btn btn-secondary" onclick="window.print()">🖨️ Imprimir</button>
           <button class="btn btn-sage" onclick="marcarCompraRealizada()">✅ Compra realizada</button>
         </div>
       </div>
@@ -734,7 +751,33 @@
         <div class="loading-state">⏳ Cargando tu menú…</div>
       </div>
     </div>
-    <div class="card">
+    <div class="card no-print">
+      <div class="card-title">➕ Extras de esta semana</div>
+      <p style="font-size:0.85rem;color:var(--gray-mid);margin-bottom:12px;">
+        Cosas sueltas que no salen de las recetas (pasta de dientes, papel…).
+        Se guardan solo en este navegador, asociadas al sábado de la semana,
+        y salen en la misma lista agrupada. No tocan el stock ni las recetas.
+      </p>
+      <div class="extras-form">
+        <input type="text" id="extra-nombre" placeholder="Ej.: Pasta de dientes" onkeydown="if(event.key==='Enter')agregarExtraCompra()">
+        <input type="text" id="extra-cantidad" class="extra-cantidad" placeholder="Cantidad (opcional)" onkeydown="if(event.key==='Enter')agregarExtraCompra()">
+        <button class="btn btn-primary" onclick="agregarExtraCompra()">Añadir extra</button>
+      </div>
+      <details style="font-size:0.85rem;margin-top:12px;">
+        <summary style="cursor:pointer;">📋 Importar pegando la lista de Alexa</summary>
+        <p style="color:var(--gray-mid);margin:8px 0;">
+          Amazon ya no permite sincronizar la lista nativa de Alexa con otras
+          apps, así que pega aquí la lista copiada o compartida desde Alexa,
+          una cosa por línea. Se añaden como extras sin duplicar lo que ya
+          esté en la lista.
+        </p>
+        <textarea id="extras-texto" rows="6" placeholder="- Pasta de dientes&#10;- 2 litros de leche&#10;- Papel higiénico x1"></textarea>
+        <div class="btn-group">
+          <button class="btn btn-primary" onclick="importarExtrasTexto()">Importar como extras</button>
+        </div>
+      </details>
+    </div>
+    <div class="card no-print">
       <div class="card-title">🍳 Marcar recetas cocinadas</div>
       <div id="cocinadas-container">
         <p style="font-size:0.85rem;color:var(--gray-mid);">Selecciona las recetas que ya has cocinado para actualizar el stock.</p>
@@ -1058,6 +1101,7 @@ let state = {
   comensales: {},
   bloqueos: {},
   perfilSemana: null,
+  extrasCompra: {},
 };
 
 // ═══════════════════════════════════════════════════════
@@ -1156,6 +1200,7 @@ document.addEventListener('DOMContentLoaded', () => {
   cargarComensales();
   cargarBloqueos();
   cargarPerfilSemana();
+  cargarExtrasCompra();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -4581,56 +4626,346 @@ function detalleCompraHtml(item) {
     `${escHtmlCole(d.receta)} · ${d.hueco} 👥${d.raciones}/${d.base}: ${formatCantidad(d.cantidad)} ${item.unidad}`).join('<br>')}</div>`;
 }
 
+/* INICIO_COMPRA_AGRUPADA_FASE2 */
+// ═══════════════════════════════════════════════════════
+// LISTA AGRUPADA, EXTRAS MANUALES E IMPORTACIÓN PEGADA
+// Secciones de supermercado por palabras clave. Los extras
+// (pasta de dientes y demás cosas que Jacobo añade con
+// Alexa) viven en este navegador por semana: Amazon apagó
+// la List Skill API el 1-7-2024 y ya no se puede sincronizar
+// la lista nativa de Alexa, así que se importa pegando texto.
+// ═══════════════════════════════════════════════════════
+const SECCIONES_COMPRA = [
+  '🥦 Fruta y verdura',
+  '🥩 Carne y pescado',
+  '🥛 Lácteos y huevos',
+  '🥫 Despensa',
+  '🧊 Congelados',
+  '🍞 Panadería',
+  '🧴 Higiene y hogar',
+  '🛒 Otros',
+];
+function normalizarNombreCompra(nombre) {
+  return String(nombre || '').toLowerCase()
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9ñ ]+/g, ' ').replace(/\s+/g, ' ').trim();
+}
+function seccionCompra(nombre) {
+  const n = ' ' + normalizarNombreCompra(nombre) + ' ';
+  const tiene = (...palabras) => palabras.some(p => n.includes(p));
+  if (tiene('pasta de dientes', 'dentifrico', 'champu', 'gel de bano', 'gel ducha',
+      'jabon', 'papel higienico', 'papel de cocina', 'servilleta', 'detergente',
+      'lavavajillas', 'lejia', 'limpiador', 'desodorante', 'panal', 'toallita',
+      'bolsas de basura', 'bolsa de basura', 'estropajo', 'ambientador',
+      'papel de aluminio', 'film transparente', 'cepillo de dientes',
+      'hilo dental', 'colutorio', 'crema solar', 'compresas', 'tampones',
+      'algodon', 'tiritas', 'pilas', 'bombilla')) return '🧴 Higiene y hogar';
+  if (tiene('congelad', 'helado', 'menestra')) return '🧊 Congelados';
+  if (tiene('bote ', 'lata ', 'tarro ', 'pan rallado', 'ajo molido',
+      'pimenton', 'comino', 'curcuma', 'canela', 'curry', 'pimienta',
+      'cilantro molido', 'oregano', 'laurel', 'especia', 'caldo', 'leche de coco',
+      'tomate triturado')) return '🥫 Despensa';
+  if (tiene('pan de', 'pan ', 'masa pizza', 'masa de pizza', 'masa empanadilla',
+      'masa de empanadilla', 'masa hojaldre', 'hojaldre', 'croissant',
+      'magdalena', 'bolleria', 'tortillas de trigo', 'wrap', 'bagel',
+      'donut', 'ensaimada')) return '🍞 Panadería';
+  if (tiene('pollo', 'pechuga', 'contramuslo', 'filete', 'carne', 'ternera',
+      'cerdo', 'lomo', 'bacon', 'jamon', 'chorizo', 'lacon', 'salchicha',
+      'hamburguesa', 'merluza', 'salmon', 'bacalao', 'bonito', 'caballa',
+      'atun', 'gamba', 'calamar', 'mejillon', 'almeja', 'pescado', 'pavo',
+      'cordero', 'conejo', 'taquitos', 'morcilla', 'panceta', 'costilla',
+      'solomillo', 'entrecot', 'dorada', 'lubina', 'trucha', 'sepia',
+      'pulpo', 'langostino')) return '🥩 Carne y pescado';
+  if (tiene('leche', 'queso', 'yogur', 'huevo', 'mantequilla', 'nata',
+      'kefir', 'cuajada', 'grana padano', 'mozzarella', 'parmesano'))
+    return '🥛 Lácteos y huevos';
+  if (tiene('cebolla', 'ajo', 'patata', 'zanahoria', 'pimiento verde',
+      'pimiento rojo', 'tomate', 'lechuga', 'pepino', 'calabacin',
+      'espinaca', 'berza', 'puerro', 'limon', 'naranja', 'manzana', 'platano',
+      'pera', 'fresa', 'uva', 'melon', 'sandia', 'pina', 'mango', 'aguacate',
+      'rucula', 'remolacha', 'champinon', 'seta', 'judias verdes', 'brocoli',
+      'coliflor', 'berenjena', 'apio', 'perejil', 'cilantro', 'fruta',
+      'verdura', 'ensalada', 'esparrago', 'alcachofa', 'calabaza', 'kiwi',
+      'melocoton', 'ciruela', 'cereza', 'mandarina', 'pomelo', 'lima'))
+    return '🥦 Fruta y verdura';
+  if (tiene('arroz', 'pasta', 'macarron', 'espagueti', 'fideo', 'placas de lasana',
+      'lenteja', 'garbanzo', 'faba', 'frejol', 'alubia', 'judia', 'harina',
+      'azucar', 'sal', 'aceite', 'vinagre', 'caldo', 'tomate frito',
+      'aceituna', 'mayonesa', 'ketchup', 'mostaza', 'salsa', 'cacahuete',
+      'cafe', 'infusion', 'galleta', 'cereal', 'miel', 'mermelada',
+      'frutos secos', 'nuez', 'almendra', 'pasa', 'conserva', 'legumbre',
+      'quinoa', 'cuscus', 'avena', 'chocolate', 'cacao', 'levadura'))
+    return '🥫 Despensa';
+  return '🛒 Otros';
+}
+function agruparCompra(items) {
+  const grupos = {};
+  (items || []).forEach(item => {
+    const seccion = seccionCompra(item.nombre);
+    if (!grupos[seccion]) grupos[seccion] = [];
+    grupos[seccion].push(item);
+  });
+  return SECCIONES_COMPRA
+    .filter(seccion => grupos[seccion] && grupos[seccion].length)
+    .map(seccion => ({
+      seccion,
+      items: grupos[seccion].slice().sort((a, b) =>
+        a.nombre.localeCompare(b.nombre, 'es', { sensitivity: 'base' })),
+    }));
+}
+
+// Clave para detectar duplicados entre extras e ingredientes: sin
+// acentos ni mayúsculas y tolerando plural («huevos» = «Huevo»).
+function claveDuplicadoCompra(nombre) {
+  return normalizarNombreCompra(nombre).split(' ')
+    .map(p => (p.length > 3 && p.endsWith('es')) ? p.slice(0, -2)
+      : (p.length > 3 && p.endsWith('s')) ? p.slice(0, -1) : p)
+    .join(' ');
+}
+
+// Una línea pegada de Alexa → { nombre, cantidad } o null.
+// Tolera viñetas, numeración, casillas y cantidad al principio
+// («2 litros de leche», «3 x pasta de dientes») o al final
+// («papel higiénico x1», «leche 2 litros»).
+function parsearLineaExtra(linea) {
+  let t = String(linea || '').trim()
+    .replace(/^[-•*·▪◦]\s*/, '')
+    .replace(/^\[\s*[xX✓]?\s*\]\s*/, '')
+    .replace(/^[☐☑✓]\s*/, '')
+    .replace(/^\d+\s*[.)]\s*/, '')
+    .trim();
+  if (!t) return null;
+  const unidades = '(?:x|uds?\\.?|unidades?|paquetes?|botellas?|latas?|cajas?|bolsas?|rollos?|kg|g|gr|litros?|l|ml)';
+  let m = t.match(new RegExp('^(\\d+(?:[.,]\\d+)?)\\s*(' + unidades + ')?\\s+(?:de\\s+)?(.+)$', 'i'));
+  if (m && m[3] && !/^\d+$/.test(m[3].trim())) {
+    const cantidad = (m[1] + (m[2] && m[2].toLowerCase() !== 'x' ? ' ' + m[2] : '')).trim();
+    t = m[3].trim();
+    return { nombre: capitalizarExtra(t), cantidad };
+  }
+  m = t.match(new RegExp('^(.+?)\\s*[-–—:]?\\s*(?:x\\s*)?(\\d+(?:[.,]\\d+)?)\\s*(' + unidades + ')?$', 'i'));
+  if (m && m[1].trim().length >= 2 && (m[3] || /[-–—:x]\s*\d/i.test(t))) {
+    const cantidad = (m[2] + (m[3] && m[3].toLowerCase() !== 'x' ? ' ' + m[3] : '')).trim();
+    return { nombre: capitalizarExtra(m[1].trim()), cantidad };
+  }
+  return { nombre: capitalizarExtra(t), cantidad: '' };
+}
+function capitalizarExtra(nombre) {
+  const t = String(nombre || '').trim().replace(/\s+/g, ' ');
+  return t ? t.charAt(0).toUpperCase() + t.slice(1) : t;
+}
+// Texto pegado → extras nuevos, omitiendo duplicados contra los
+// nombres ya presentes (extras e ingredientes de la lista).
+function parsearTextoExtras(texto, nombresExistentes) {
+  const vistos = new Set((nombresExistentes || []).map(claveDuplicadoCompra));
+  const anadidos = [];
+  const omitidos = [];
+  String(texto || '').split(/\r?\n/).forEach(linea => {
+    const extra = parsearLineaExtra(linea);
+    if (!extra || !extra.nombre) return;
+    const clave = claveDuplicadoCompra(extra.nombre);
+    if (vistos.has(clave)) { omitidos.push(extra.nombre); return; }
+    vistos.add(clave);
+    anadidos.push(extra);
+  });
+  return { anadidos, omitidos };
+}
+
+// Texto único para compartir/copiar: secciones, cantidades y
+// extras, sin desglose por plato.
+function textoListaCompra(items, extras) {
+  const entradas = (items || []).filter(i => i.aComprar > 0).map(i => ({
+    nombre: i.nombre,
+    cantidad: formatCantidad(i.aComprar) + ' ' + i.unidad,
+    comprado: !!i.comprado,
+  })).concat((extras || []).map(e => ({
+    nombre: e.nombre,
+    cantidad: e.cantidad || '',
+    comprado: !!e.comprado,
+  })));
+  if (!entradas.length) return '🛒 Lista de la compra\n\nNada que comprar 🎉';
+  let texto = '🛒 Lista de la compra';
+  agruparCompra(entradas).forEach(grupo => {
+    texto += '\n\n' + grupo.seccion;
+    grupo.items.forEach(i => {
+      texto += '\n' + (i.comprado ? '☑ ' : '☐ ') + i.nombre +
+        (i.cantidad ? ' — ' + i.cantidad : '');
+    });
+  });
+  return texto;
+}
+/* FIN_COMPRA_AGRUPADA_FASE2 */
+
+// ── Extras: estado en este navegador, por semana ──
+const EXTRAS_COMPRA_KEY = 'menu_extras_compra';
+function cargarExtrasCompra() {
+  try {
+    const raw = localStorage.getItem(EXTRAS_COMPRA_KEY);
+    state.extrasCompra = raw ? JSON.parse(raw) : {};
+  } catch(e) { state.extrasCompra = {}; }
+}
+function guardarExtrasCompra() {
+  try { localStorage.setItem(EXTRAS_COMPRA_KEY, JSON.stringify(state.extrasCompra)); } catch(e) {}
+}
+function extrasSemanaActual() {
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  return (state.extrasCompra && state.extrasCompra[sabado]) || [];
+}
+function nombresYaEnLista() {
+  return (state.listaCompra || []).map(i => i.nombre)
+    .concat(extrasSemanaActual().map(e => e.nombre));
+}
+function agregarExtraCompra() {
+  const campoNombre = document.getElementById('extra-nombre');
+  const campoCantidad = document.getElementById('extra-cantidad');
+  const nombre = capitalizarExtra(campoNombre.value);
+  if (!nombre) { showToast('Escribe qué extra quieres añadir', 'error'); return; }
+  if (nombresYaEnLista().some(n => claveDuplicadoCompra(n) === claveDuplicadoCompra(nombre))) {
+    showToast('«' + nombre + '» ya está en la lista', 'error');
+    return;
+  }
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (!state.extrasCompra[sabado]) state.extrasCompra[sabado] = [];
+  state.extrasCompra[sabado].push({
+    id: 'extra-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+    nombre,
+    cantidad: campoCantidad.value.trim(),
+    comprado: false,
+  });
+  guardarExtrasCompra();
+  campoNombre.value = '';
+  campoCantidad.value = '';
+  renderListaCompra();
+  showToast('Extra añadido ✓', 'success');
+}
+function importarExtrasTexto() {
+  const campo = document.getElementById('extras-texto');
+  const { anadidos, omitidos } = parsearTextoExtras(campo.value, nombresYaEnLista());
+  if (!anadidos.length && !omitidos.length) {
+    showToast('Pega primero la lista, una cosa por línea', 'error');
+    return;
+  }
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (!state.extrasCompra[sabado]) state.extrasCompra[sabado] = [];
+  anadidos.forEach(extra => state.extrasCompra[sabado].push({
+    id: 'extra-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+    nombre: extra.nombre,
+    cantidad: extra.cantidad,
+    comprado: false,
+  }));
+  guardarExtrasCompra();
+  campo.value = '';
+  renderListaCompra();
+  let mensaje = anadidos.length + ' extra(s) añadidos ✓';
+  if (omitidos.length) mensaje += ' · omitidos por duplicado: ' + omitidos.join(', ');
+  showToast(mensaje, anadidos.length ? 'success' : 'error');
+}
+function toggleExtraCompra(id) {
+  const extra = extrasSemanaActual().find(e => e.id === id);
+  if (!extra) return;
+  extra.comprado = !extra.comprado;
+  guardarExtrasCompra();
+  renderListaCompra();
+}
+function borrarExtraCompra(id) {
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  state.extrasCompra[sabado] = extrasSemanaActual().filter(e => e.id !== id);
+  guardarExtrasCompra();
+  renderListaCompra();
+}
+async function compartirListaCompra() {
+  const texto = textoListaCompra(state.listaCompra, extrasSemanaActual());
+  if (navigator.share) {
+    try {
+      await navigator.share({ title: 'Lista de la compra', text: texto });
+      return;
+    } catch(e) {
+      if (e && e.name === 'AbortError') return; // cancelado por el usuario
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(texto);
+    showToast('Lista copiada ✓ Pégala donde quieras', 'success');
+  } catch(e) {
+    const campo = document.createElement('textarea');
+    campo.value = texto;
+    document.body.appendChild(campo);
+    campo.select();
+    try {
+      document.execCommand('copy');
+      showToast('Lista copiada ✓ Pégala donde quieras', 'success');
+    } catch(err) {
+      showToast('No se pudo copiar la lista', 'error');
+    }
+    campo.remove();
+  }
+}
+
 function renderListaCompra() {
   const cont = document.getElementById('compra-container');
-  const items = state.listaCompra;
+  const items = state.listaCompra || [];
+  const extras = extrasSemanaActual();
   if (state.cargando) {
     cont.innerHTML = '<div class="loading-state">⏳ Cargando tu menú…</div>';
     return;
   }
-  if (!items || items.length === 0) {
+  const hayQueComprar = items.filter(i => i.aComprar > 0);
+  const tieneEnStock = items.filter(i => i.aComprar === 0 && i.necesario > 0);
+
+  if (hayQueComprar.length === 0 && tieneEnStock.length === 0 && extras.length === 0) {
     const hayMenu = Object.values(state.menu).some(s => s && s.receta_id);
     cont.innerHTML = hayMenu
       ? `<div class="empty-state"><div class="icon">✅</div><p>Con el menú actual no necesitas comprar nada:<br>todo está cubierto por el stock o las recetas no llevan ingredientes.</p></div>`
-      : `<div class="empty-state"><div class="icon">🛒</div><p>Todavía no hay platos en el menú.<br>En cuanto añadas alguno, la lista se calculará sola.</p></div>`;
+      : `<div class="empty-state"><div class="icon">🛒</div><p>Todavía no hay platos en el menú.<br>En cuanto añadas alguno, la lista se calculará sola. También puedes añadir extras abajo.</p></div>`;
     renderCocinadas();
     return;
   }
 
-  const hayQueComprar = items.filter(i => i.aComprar > 0);
-  const tieneEnStock = items.filter(i => i.aComprar === 0 && i.necesario > 0);
-
   let html = '';
-  if (hayQueComprar.length > 0) {
-    html += `<h3 style="font-size:0.85rem;font-weight:700;color:var(--terracotta);margin-bottom:10px;text-transform:uppercase;letter-spacing:0.5px;">🛍️ A comprar (${hayQueComprar.length} items)</h3>`;
-    html += `<ul class="shopping-list">`;
-    hayQueComprar.forEach((item, i) => {
-      const idx = state.listaCompra.indexOf(item);
-      const detalle = detalleCompraHtml(item);
-      html += `
-        <li class="shopping-item ${item.comprado ? 'checked' : ''}">
-          <input type="checkbox" ${item.comprado ? 'checked' : ''} onchange="toggleComprado(${idx})">
-          <span>${item.nombre}${detalle}</span>
-          <span class="shopping-need">${formatCantidad(item.aComprar)} ${item.unidad}</span>
-        </li>
-      `;
+  if (hayQueComprar.length > 0 || extras.length > 0) {
+    html += `<h3 style="font-size:0.85rem;font-weight:700;color:var(--terracotta);margin-bottom:10px;text-transform:uppercase;letter-spacing:0.5px;">🛍️ A comprar (${hayQueComprar.length + extras.length} items)</h3>`;
+    const entradas = hayQueComprar.map(item => ({ nombre: item.nombre, item }))
+      .concat(extras.map(extra => ({ nombre: extra.nombre, extra })));
+    agruparCompra(entradas).forEach(grupo => {
+      html += `<h4 class="shopping-seccion">${grupo.seccion}</h4><ul class="shopping-list">`;
+      grupo.items.forEach(entrada => {
+        if (entrada.extra) {
+          const extra = entrada.extra;
+          html += `
+            <li class="shopping-item ${extra.comprado ? 'checked' : ''}">
+              <input type="checkbox" ${extra.comprado ? 'checked' : ''} onchange="toggleExtraCompra('${extra.id}')">
+              <span>${escHtmlCole(extra.nombre)}<span class="extra-badge">extra</span></span>
+              ${extra.cantidad ? `<span class="shopping-need">${escHtmlCole(extra.cantidad)}</span>` : ''}
+              <button class="extra-borrar no-print" title="Borrar extra" onclick="borrarExtraCompra('${extra.id}')">🗑️</button>
+            </li>`;
+        } else {
+          const item = entrada.item;
+          const idx = state.listaCompra.indexOf(item);
+          html += `
+            <li class="shopping-item ${item.comprado ? 'checked' : ''}">
+              <input type="checkbox" ${item.comprado ? 'checked' : ''} onchange="toggleComprado(${idx})">
+              <span>${escHtmlCole(item.nombre)}${detalleCompraHtml(item)}</span>
+              <span class="shopping-need">${formatCantidad(item.aComprar)} ${item.unidad}</span>
+            </li>`;
+        }
+      });
+      html += `</ul>`;
     });
-    html += `</ul>`;
   }
 
   if (tieneEnStock.length > 0) {
     html += `<h3 style="font-size:0.85rem;font-weight:700;color:var(--sage);margin:16px 0 10px;text-transform:uppercase;letter-spacing:0.5px;">✅ Ya tienes en stock (${tieneEnStock.length} items)</h3>`;
-    html += `<ul class="shopping-list">`;
-    tieneEnStock.forEach(item => {
-      html += `
-        <li class="shopping-item" style="opacity:0.6">
-          <span>✓</span>
-          <span>${item.nombre}${detalleCompraHtml(item)}</span>
-          <span class="shopping-need" style="color:var(--sage)">${formatCantidad(item.disponible)} ${item.unidad}</span>
-        </li>
-      `;
+    agruparCompra(tieneEnStock).forEach(grupo => {
+      html += `<h4 class="shopping-seccion">${grupo.seccion}</h4><ul class="shopping-list">`;
+      grupo.items.forEach(item => {
+        html += `
+          <li class="shopping-item" style="opacity:0.6">
+            <span>✓</span>
+            <span>${escHtmlCole(item.nombre)}${detalleCompraHtml(item)}</span>
+            <span class="shopping-need" style="color:var(--sage)">${formatCantidad(item.disponible)} ${item.unidad}</span>
+          </li>`;
+      });
+      html += `</ul>`;
     });
-    html += `</ul>`;
   }
 
   cont.innerHTML = html;
@@ -4644,7 +4979,7 @@ function toggleComprado(idx) {
 }
 
 function marcarCompraRealizada() {
-  if (!confirm('¿Marcar compra realizada? Se actualizará el stock con los ingredientes comprados.')) return;
+  if (!confirm('¿Marcar compra realizada? Se actualizará el stock con los ingredientes comprados y se quitarán los extras marcados.')) return;
   state.listaCompra.forEach(item => {
     if (item.aComprar > 0) {
       const stockItem = state.stock.find(s => s.ingrediente.toLowerCase() === item.nombre.toLowerCase());
@@ -4655,6 +4990,9 @@ function marcarCompraRealizada() {
       }
     }
   });
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  state.extrasCompra[sabado] = extrasSemanaActual().filter(e => !e.comprado);
+  guardarExtrasCompra();
   marcarCambios();
   renderStock();
   generarListaCompra();
