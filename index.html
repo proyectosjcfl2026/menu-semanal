@@ -451,6 +451,15 @@
   .extras-form { display:flex; gap:8px; flex-wrap:wrap; }
   .extras-form input[type="text"] { flex:2 1 160px; }
   .extras-form input[type="text"].extra-cantidad { flex:1 1 90px; }
+  .congelador-form { display:flex; gap:8px; flex-wrap:wrap; }
+  .congelador-form input[type="text"] { flex:2 1 160px; }
+  .congelador-form input[type="number"] { flex:0 1 90px; }
+  .congelador-form input[type="date"] { flex:0 1 150px; }
+  .congelador-item { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--cream-dark); flex-wrap:wrap; }
+  .congelador-item:last-child { border-bottom:none; }
+  .congelador-viejo { color:#b3261e; font-weight:700; }
+  .captura-preview-linea { display:flex; gap:8px; align-items:center; margin:6px 0; }
+  .captura-preview-linea input[type="text"] { flex:1; }
   @media print {
     .app-header, .nav-tabs, #config-banner, .no-print,
     section:not(#section-compra) { display:none !important; }
@@ -732,6 +741,24 @@
         </div>
       </div>
     </div>
+    <div class="card">
+      <div class="card-title">🧊 Congelador</div>
+      <p style="font-size:0.85rem;color:var(--gray-mid);margin-bottom:12px;">
+        Platos congelados con raciones y fecha. El generador los prefiere en
+        los huecos sin cocinar, lo más antiguo primero. Se guarda solo en
+        este navegador (no va a la hoja de Google): si usas otro navegador,
+        hay que apuntarlo también allí.
+      </p>
+      <div class="congelador-form">
+        <input type="text" id="congelador-nombre" list="congelador-recetas" placeholder="Receta o nombre libre (ej.: Lasaña de carne)">
+        <datalist id="congelador-recetas"></datalist>
+        <input type="number" id="congelador-raciones" min="1" step="1" value="2" aria-label="Raciones">
+        <input type="date" id="congelador-fecha" aria-label="Fecha de congelado">
+        <input type="text" id="congelador-nota" placeholder="Nota (opcional)" style="flex:1 1 120px;">
+        <button class="btn btn-primary" onclick="agregarCongelador()">🧊 Añadir al congelador</button>
+      </div>
+      <div id="congelador-lista" style="margin-top:12px;"></div>
+    </div>
   </section>
 
   <!-- ── SECCIÓN LISTA COMPRA ── -->
@@ -775,6 +802,22 @@
         <div class="btn-group">
           <button class="btn btn-primary" onclick="importarExtrasTexto()">Importar como extras</button>
         </div>
+      </details>
+      <details style="font-size:0.85rem;margin-top:12px;">
+        <summary style="cursor:pointer;">📸 Importar desde captura de Alexa</summary>
+        <p style="color:var(--gray-mid);margin:8px 0;">
+          La app de Alexa ya no deja copiar ni compartir su lista. Haz una
+          captura de la lista «Compra» y elígela aquí: se lee en tu navegador
+          (la imagen no se sube a ningún servidor), se descartan los
+          «COMPLETADOS» y verás una vista previa editable antes de añadir
+          nada como extras.
+        </p>
+        <label class="btn btn-primary" style="cursor:pointer;">
+          📸 Elegir captura
+          <input type="file" id="extras-captura" accept="image/*" style="display:none;" onchange="importarExtrasCaptura(this)">
+        </label>
+        <div id="captura-estado" style="margin-top:8px;color:var(--gray-mid);"></div>
+        <div id="captura-preview"></div>
       </details>
     </div>
     <div class="card no-print">
@@ -1102,6 +1145,7 @@ let state = {
   bloqueos: {},
   perfilSemana: null,
   extrasCompra: {},
+  congelador: [],
 };
 
 // ═══════════════════════════════════════════════════════
@@ -1201,6 +1245,7 @@ document.addEventListener('DOMContentLoaded', () => {
   cargarBloqueos();
   cargarPerfilSemana();
   cargarExtrasCompra();
+  cargarCongelador();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -2069,6 +2114,16 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
   const bloqueados = new Set(opciones.bloqueados || []);
   const soloHuecos = opciones.soloHuecos ? new Set(opciones.soloHuecos) : null;
   const perfil = opciones.perfilSemana || null;
+  // Congelador (fase 2): platos con receta conocida y raciones,
+  // lo más antiguo primero. Solo se usan en huecos sin cocinar.
+  const congelador = (opciones.congelador || [])
+    .filter(c => c && c.receta_id && (parseFloat(c.raciones) || 0) > 0)
+    .slice().sort((a, b) => String(a.fecha || '').localeCompare(String(b.fecha || '')));
+  const rangoCongelador = new Map();
+  congelador.forEach((c, i) => {
+    if (!rangoCongelador.has(String(c.receta_id))) rangoCongelador.set(String(c.receta_id), i);
+  });
+  const congeladorUsado = [];
   const diaResto = (perfil && perfil.restoDomingo) || 'Martes';
   const claveResto = diaResto + '_comida';
   const infoDia = dia => (perfil && perfil.dias && perfil.dias[dia]) || null;
@@ -2128,6 +2183,13 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
 
   function puntuar(p, dia, turno) {
     let puntos = aleatorio();
+    // En huecos sin cocinar manda el congelador: lo más antiguo
+    // primero (el bonus supera cualquier otro criterio).
+    const huecoSinCocinar = turno === 'comida' && !sinCole(dia) &&
+      dia !== diaResto && ambosFuera(dia);
+    if (huecoSinCocinar && rangoCongelador.has(String(p.receta.id))) {
+      puntos += 100 - rangoCongelador.get(String(p.receta.id));
+    }
     if (turno === 'cena' && p.familia.length) {
       const idx = DIAS_GENERADOR.indexOf(dia);
       // Variar la familia entre cenas consecutivas cuando haya alternativas:
@@ -2182,6 +2244,13 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
       pool.sort((a, b) => puntuar(b, dia, turno) - puntuar(a, dia, turno));
       const elegida = pool[0];
       usadas.add(elegida.receta.id);
+      if (turno === 'comida' && !sinCole(dia) && dia !== diaResto &&
+          ambosFuera(dia) && rangoCongelador.has(String(elegida.receta.id))) {
+        const plato = congelador[rangoCongelador.get(String(elegida.receta.id))];
+        congeladorUsado.push({ dia, turno, id: plato.id,
+          nombre: plato.nombre || elegida.receta.nombre,
+          fecha: plato.fecha || '', raciones: plato.raciones });
+      }
       menu[key] = { receta_id: elegida.receta.id, reutilizable_de: null,
         ...(menuActual[key] && menuActual[key].comentario
           ? { comentario: menuActual[key].comentario } : {}) };
@@ -2222,7 +2291,14 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
       { motivo: motivo('sin comida familiar corta libre: cualquier comida'), filtro: cualquiera },
     ];
     if (ambosFuera(dia) && dia !== diaResto) return [
-      { motivo: motivo(''), filtro: p => conTag('lote', 'congelable', 'comodin-congelado')(p) &&
+      // Con el congelador vacío este nivel no existe: no es una
+      // relajación, es el comportamiento de siempre.
+      ...(rangoCongelador.size ? [
+        { motivo: motivo(''), filtro: p => rangoCongelador.has(String(p.receta.id)) },
+      ] : []),
+      { motivo: motivo(rangoCongelador.size
+          ? 'sin plato del congelador libre: lote congelable' : ''),
+        filtro: p => conTag('lote', 'congelable', 'comodin-congelado')(p) &&
           (p.receta.reutilizable === 'si-congelado' || p.tags.has('comodin-congelado')) },
       { motivo: motivo('sin lote congelable libre: lote o congelable aunque no conste reutilizable'), filtro: conTag('lote', 'congelable', 'comodin-congelado') },
       { motivo: motivo('sin lote libre: reutilizable con congelación'), filtro: p => p.receta.reutilizable === 'si-congelado' },
@@ -2337,7 +2413,7 @@ function generarMenuConEtiquetas(recetas, aleatorio = Math.random, menuColePorDi
   const ordenRelajados = relajados.sort((a, b) =>
     DIAS_GENERADOR.indexOf(a.dia) - DIAS_GENERADOR.indexOf(b.dia) ||
     (a.turno === b.turno ? 0 : a.turno === 'comida' ? -1 : 1));
-  return { menu: ordenado, relajados: ordenRelajados };
+  return { menu: ordenado, relajados: ordenRelajados, congeladorUsado };
 }
 /* FIN_GENERADOR_FASE2 */
 
@@ -2392,6 +2468,7 @@ function opcionesGenerador(soloHuecos) {
     soloHuecos: soloHuecos || null,
     domingoCenaDesbloqueada: bloqueosSemanaActual()['Domingo_cena'] === false,
     perfilSemana: perfilSemanaActual(),
+    congelador: state.congelador,
   };
 }
 function aplicarGeneracion(resultado, mensaje) {
@@ -2400,7 +2477,7 @@ function aplicarGeneracion(resultado, mensaje) {
   marcarCambios();
   renderMenuGrid();
   generarListaCompra();
-  mostrarAvisoGenerador(resultado.relajados);
+  mostrarAvisoGenerador(resultado.relajados, resultado.congeladorUsado);
   showToast(resultado.relajados.length
     ? mensaje + ` (${resultado.relajados.length} aviso(s) bajo la parrilla)`
     : mensaje, 'success');
@@ -2447,17 +2524,26 @@ function regenerarDia(dia) {
   aplicarGeneracion(resultado, `🎲 ${dia} regenerado`);
 }
 
-function mostrarAvisoGenerador(relajados) {
+function mostrarAvisoGenerador(relajados, congeladorUsado) {
   const aviso = document.getElementById('generador-aviso');
   if (!aviso) return;
-  if (!relajados || !relajados.length) {
+  const partes = [];
+  if (congeladorUsado && congeladorUsado.length) {
+    partes.push('🧊 <strong>Del congelador</strong> (lo más antiguo primero):<br>' +
+      congeladorUsado.map(c => `· ${c.dia} ${c.turno}: ${c.nombre}` +
+        (c.fecha ? ` (congelado el ${c.fecha})` : '')).join('<br>'));
+  }
+  if (relajados && relajados.length) {
+    partes.push('⚠️ <strong>Huecos relajados</strong> (no había candidatas con la etiqueta buscada):<br>' +
+      relajados.map(r => `· ${r.dia} ${r.turno}: ${r.motivo}`).join('<br>'));
+  }
+  if (!partes.length) {
     aviso.style.display = 'none';
     aviso.innerHTML = '';
     return;
   }
   aviso.style.display = 'block';
-  aviso.innerHTML = '⚠️ <strong>Huecos relajados</strong> (no había candidatas con la etiqueta buscada):<br>' +
-    relajados.map(r => `· ${r.dia} ${r.turno}: ${r.motivo}`).join('<br>');
+  aviso.innerHTML = partes.join('<br>');
 }
 
 function generarMenuAleatorio() {
@@ -2490,12 +2576,14 @@ function limpiarMenu() {
   showToast('Menú limpiado');
 }
 
-function guardarMenu() {
+async function guardarMenu() {
   //saveLocal();
   if (state.config.sheetId && state.config.apiKey) {
-    saveMenuToSheets();
+    const ok = await saveMenuToSheets();
+    if (ok) ofrecerMarcarCongeladorUsado();
   } else {
     showToast('Menú guardado localmente ✓', 'success');
+    ofrecerMarcarCongeladorUsado();
   }
 }
 async function guardarComentarioSlot() {
@@ -4859,6 +4947,273 @@ function importarExtrasTexto() {
   if (omitidos.length) mensaje += ' · omitidos por duplicado: ' + omitidos.join(', ');
   showToast(mensaje, anadidos.length ? 'success' : 'error');
 }
+/* INICIO_CAPTURA_CONGELADOR_FASE2 */
+// ═══════════════════════════════════════════════════════
+// IMPORTAR DESDE CAPTURA DE ALEXA + CONGELADOR (fase 2)
+// Alexa ya no deja copiar ni compartir su lista, así que se
+// importa desde una captura: OCR en el navegador con
+// Tesseract.js por CDN bajo demanda (como PDF.js), sin subir
+// la imagen a ningún servidor propio. El congelador vive en
+// este navegador (localStorage), sin tocar hoja ni Apps
+// Script en esta fase.
+// ═══════════════════════════════════════════════════════
+
+// Texto OCR de la captura → líneas de pendientes. Se corta en
+// «COMPLETADOS» (lo ya comprado no se importa) y se descarta
+// la interfaz de Alexa y de la barra de estado.
+function lineasPendientesCapturaAlexa(texto) {
+  const interfaz = [
+    /^compra$/, /^lista de la compra$/, /^anadir elemento$/,
+    /^ordenar por/, /^pregunta a alexa/, /^completados?$/,
+    /^\d{1,2}:\d{2}/, /wifi/, /^vo\b/, /^\d+\s*%$/,
+    /^de la a a la z$/, /^elementos?$/, /^buscar$/,
+  ];
+  const lineas = [];
+  for (const cruda of String(texto || '').split(/\r?\n/)) {
+    const limpia = cruda.replace(/^[\s□☐☑✓○◯•·\-–—|]+/, '').trim();
+    const norm = normalizarNombreCompra(limpia);
+    if (/^completados?\b/.test(norm)) break;
+    if (!limpia || limpia.length < 3) continue;
+    if (!/[a-záéíóúñ]/i.test(limpia)) continue;
+    if (interfaz.some(re => re.test(norm))) continue;
+    lineas.push(limpia);
+  }
+  return lineas;
+}
+// Captura → extras nuevos con la misma deduplicación que pegar
+// texto (contra extras e ingredientes ya en la lista).
+function parsearCapturaAlexa(texto, nombresExistentes) {
+  return parsearTextoExtras(
+    lineasPendientesCapturaAlexa(texto).join('\n'), nombresExistentes);
+}
+
+// Congelador: orden por fecha (lo más antiguo primero) y aviso
+// visual si algo lleva más de 3 meses congelado.
+function ordenarCongelador(items) {
+  return (items || []).slice().sort((a, b) =>
+    String(a.fecha || '9999').localeCompare(String(b.fecha || '9999')));
+}
+function mesesCongelado(fecha, hoy) {
+  if (!fecha) return 0;
+  const f = new Date(fecha + 'T00:00:00');
+  const h = hoy ? new Date(hoy + 'T00:00:00') : new Date();
+  if (isNaN(f)) return 0;
+  return (h - f) / (30.44 * 24 * 3600 * 1000);
+}
+function esCongeladoViejo(fecha, hoy) { return mesesCongelado(fecha, hoy) > 3; }
+// Platos del congelador planificados en huecos sin cocinar del
+// menú (comida con los dos fuera, que no sea el resto ni día
+// sin cole), para ofrecer marcarlos como usados al guardar.
+function platosCongeladorPlanificados(menu, congelador, perfil) {
+  const diaResto = (perfil && perfil.restoDomingo) || 'Martes';
+  const usados = [];
+  for (const dia of ['Lunes','Martes','Miércoles','Jueves','Viernes']) {
+    const info = perfil && perfil.dias && perfil.dias[dia];
+    const ambosFuera = info ? !!info.ambosFuera : ['Martes','Miércoles'].includes(dia);
+    const sinCole = !!(info && info.sinCole);
+    if (!ambosFuera || sinCole || dia === diaResto) continue;
+    const slot = menu && menu[dia + '_comida'];
+    if (!slot || !slot.receta_id || slot.reutilizable_de) continue;
+    const plato = ordenarCongelador(congelador).find(c =>
+      String(c.receta_id) === String(slot.receta_id) &&
+      (parseFloat(c.raciones) || 0) > 0);
+    if (plato) usados.push({ dia, plato });
+  }
+  return usados;
+}
+/* FIN_CAPTURA_CONGELADOR_FASE2 */
+
+// ── Captura de Alexa: OCR bajo demanda y vista previa ──
+let tesseractCargado = null;
+function cargarTesseract() {
+  if (window.Tesseract) return Promise.resolve(window.Tesseract);
+  if (!tesseractCargado) {
+    tesseractCargado = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+      script.onload = () => resolve(window.Tesseract);
+      script.onerror = () => reject(new Error(
+        'No se pudo cargar el lector de capturas (¿sin conexión?). ' +
+        'Sigue disponible importar pegando texto.'));
+      document.head.appendChild(script);
+    });
+  }
+  return tesseractCargado;
+}
+async function importarExtrasCaptura(input) {
+  const archivo = input.files && input.files[0];
+  input.value = '';
+  if (!archivo) return;
+  const estado = document.getElementById('captura-estado');
+  const preview = document.getElementById('captura-preview');
+  preview.innerHTML = '';
+  try {
+    estado.textContent = '📸 Leyendo la captura en tu navegador… puede tardar unos segundos.';
+    const Tesseract = await cargarTesseract();
+    const resultado = await Tesseract.recognize(archivo, 'spa');
+    const texto = resultado && resultado.data && resultado.data.text;
+    const lineas = lineasPendientesCapturaAlexa(texto);
+    if (!lineas.length) {
+      estado.textContent = 'No se han reconocido pendientes en la captura. ' +
+        'Prueba con otra captura o importa pegando texto.';
+      return;
+    }
+    estado.textContent = 'Revisa los pendientes reconocidos (los «COMPLETADOS» ' +
+      'se han descartado) y corrige lo que haga falta antes de añadir:';
+    preview.innerHTML = lineas.map((linea, i) =>
+      `<div class="captura-preview-linea">
+         <input type="checkbox" id="captura-check-${i}" checked>
+         <input type="text" id="captura-linea-${i}" value="${escHtmlReceta(linea)}">
+       </div>`).join('') +
+      `<div class="btn-group">
+         <button class="btn btn-primary" onclick="confirmarExtrasCaptura(${lineas.length})">Añadir como extras</button>
+       </div>`;
+  } catch(e) {
+    estado.textContent = (e && e.message) ||
+      'No se pudo leer la captura. Sigue disponible importar pegando texto.';
+  }
+}
+function confirmarExtrasCaptura(total) {
+  const lineas = [];
+  for (let i = 0; i < total; i++) {
+    const check = document.getElementById('captura-check-' + i);
+    const campo = document.getElementById('captura-linea-' + i);
+    if (check && check.checked && campo && campo.value.trim()) {
+      lineas.push(campo.value.trim());
+    }
+  }
+  const { anadidos, omitidos } = parsearTextoExtras(
+    lineas.join('\n'), nombresYaEnLista());
+  if (!anadidos.length && !omitidos.length) {
+    showToast('No hay pendientes marcados para añadir', 'error');
+    return;
+  }
+  const sabado = state.sabadoSemana || fechaISO(proximoSabado());
+  if (!state.extrasCompra[sabado]) state.extrasCompra[sabado] = [];
+  anadidos.forEach(extra => state.extrasCompra[sabado].push({
+    id: 'extra-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+    nombre: extra.nombre,
+    cantidad: extra.cantidad,
+    comprado: false,
+  }));
+  guardarExtrasCompra();
+  document.getElementById('captura-preview').innerHTML = '';
+  document.getElementById('captura-estado').textContent = '';
+  renderListaCompra();
+  let mensaje = anadidos.length + ' extra(s) añadidos desde la captura ✓';
+  if (omitidos.length) mensaje += ' · omitidos por duplicado: ' + omitidos.join(', ');
+  showToast(mensaje, anadidos.length ? 'success' : 'error');
+}
+
+// ── Congelador: estado en este navegador ──
+const CONGELADOR_KEY = 'menu_congelador';
+function cargarCongelador() {
+  try {
+    const raw = localStorage.getItem(CONGELADOR_KEY);
+    state.congelador = raw ? JSON.parse(raw) : [];
+  } catch(e) { state.congelador = []; }
+}
+function guardarCongelador() {
+  try { localStorage.setItem(CONGELADOR_KEY, JSON.stringify(state.congelador)); } catch(e) {}
+}
+function renderCongelador() {
+  const lista = document.getElementById('congelador-lista');
+  if (!lista) return;
+  const datalist = document.getElementById('congelador-recetas');
+  if (datalist) {
+    datalist.innerHTML = (state.recetas || [])
+      .map(r => `<option value="${escHtmlReceta(r.nombre)}"></option>`).join('');
+  }
+  const campoFecha = document.getElementById('congelador-fecha');
+  if (campoFecha && !campoFecha.value) campoFecha.value = fechaISO(new Date());
+  const items = ordenarCongelador(state.congelador);
+  if (!items.length) {
+    lista.innerHTML = '<p style="font-size:0.85rem;color:var(--gray-mid);">Nada en el congelador todavía. Apunta aquí los lotes que congeles el fin de semana.</p>';
+    return;
+  }
+  lista.innerHTML = items.map(c => {
+    const viejo = esCongeladoViejo(c.fecha);
+    const meses = Math.floor(mesesCongelado(c.fecha));
+    return `<div class="congelador-item">
+      <span style="flex:2 1 160px;"><strong>${escHtmlReceta(c.nombre)}</strong>` +
+      (c.nota ? ` <span style="color:var(--gray-mid);">· ${escHtmlReceta(c.nota)}</span>` : '') +
+      `<br><span style="font-size:0.8rem;color:var(--gray-mid);">Congelado el ${escHtmlReceta(c.fecha || '—')}</span>` +
+      (viejo ? ` <span class="congelador-viejo">⚠️ más de 3 meses (${meses})</span>` : '') +
+      `</span>
+      <label style="font-size:0.82rem;">Raciones
+        <input type="number" min="0" step="1" value="${c.raciones}" style="width:64px;"
+          onchange="editarRacionesCongelador('${c.id}', this.value)">
+      </label>
+      <button class="extra-borrar" title="Retirar del congelador" onclick="retirarCongelador('${c.id}')">🗑️</button>
+    </div>`;
+  }).join('');
+}
+function agregarCongelador() {
+  const nombre = document.getElementById('congelador-nombre').value.trim();
+  const raciones = parseFloat(document.getElementById('congelador-raciones').value) || 0;
+  const fecha = document.getElementById('congelador-fecha').value || fechaISO(new Date());
+  const nota = document.getElementById('congelador-nota').value.trim();
+  if (!nombre) { showToast('Escribe qué plato has congelado', 'error'); return; }
+  if (raciones <= 0) { showToast('Pon cuántas raciones hay', 'error'); return; }
+  const receta = (state.recetas || []).find(r =>
+    normalizarNombreCompra(r.nombre) === normalizarNombreCompra(nombre));
+  state.congelador.push({
+    id: 'cong-' + Date.now() + '-' + Math.random().toString(36).slice(2, 7),
+    receta_id: receta ? String(receta.id) : null,
+    nombre: receta ? receta.nombre : capitalizarExtra(nombre),
+    raciones, fecha, nota,
+  });
+  guardarCongelador();
+  document.getElementById('congelador-nombre').value = '';
+  document.getElementById('congelador-nota').value = '';
+  renderCongelador();
+  showToast(receta
+    ? '🧊 Añadido al congelador; el generador lo tendrá en cuenta ✓'
+    : '🧊 Añadido al congelador (nombre libre: el generador solo coloca recetas conocidas)', 'success');
+}
+function editarRacionesCongelador(id, valor) {
+  const plato = state.congelador.find(c => c.id === id);
+  if (!plato) return;
+  plato.raciones = Math.max(0, parseFloat(valor) || 0);
+  if (plato.raciones <= 0) {
+    state.congelador = state.congelador.filter(c => c.id !== id);
+  }
+  guardarCongelador();
+  renderCongelador();
+}
+function retirarCongelador(id) {
+  const plato = state.congelador.find(c => c.id === id);
+  if (!plato) return;
+  if (!confirm('¿Retirar «' + plato.nombre + '» del congelador?')) return;
+  state.congelador = state.congelador.filter(c => c.id !== id);
+  guardarCongelador();
+  renderCongelador();
+}
+// Al guardar el menú no se descuenta solo: se ofrece marcar
+// como usado lo planificado, con confirmación.
+function ofrecerMarcarCongeladorUsado() {
+  const usados = platosCongeladorPlanificados(
+    state.menu, state.congelador, perfilSemanaActual());
+  if (!usados.length) return;
+  const detalle = usados.map(u =>
+    '· ' + u.dia + ' comida: ' + u.plato.nombre +
+    ' (' + u.plato.raciones + ' raciones, congelado el ' + (u.plato.fecha || '—') + ')'
+  ).join('\n');
+  if (!confirm('En el menú hay platos del congelador:\n' + detalle +
+      '\n\n¿Marcarlos como usados y descontar las raciones de esos huecos?')) return;
+  usados.forEach(u => {
+    const plato = state.congelador.find(c => c.id === u.plato.id);
+    if (!plato) return;
+    const racionesHueco = comensalesHueco(
+      comensalesSemanaActual(), u.dia, 'comida', perfilSemanaActual());
+    plato.raciones = Math.max(0, (parseFloat(plato.raciones) || 0) - racionesHueco);
+  });
+  state.congelador = state.congelador.filter(c => (parseFloat(c.raciones) || 0) > 0);
+  guardarCongelador();
+  renderCongelador();
+  showToast('🧊 Congelador actualizado ✓', 'success');
+}
+
 function toggleExtraCompra(id) {
   const extra = extrasSemanaActual().find(e => e.id === id);
   if (!extra) return;
@@ -5166,7 +5521,7 @@ async function syncAllToSheets() {
 function terminarCarga() {
   normalizarVinculosMenu(state.menu, state.recetas);
   state.cargando = false;
-  renderRecetas(); renderStock(); renderMenuGrid();
+  renderRecetas(); renderStock(); renderCongelador(); renderMenuGrid();
   generarListaCompra();
 }
 
