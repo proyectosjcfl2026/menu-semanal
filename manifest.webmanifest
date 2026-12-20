@@ -1,0 +1,32 @@
+{
+    "background_color": "#faf7f2",
+    "description": "Planificador familiar de men\u00fa semanal, recetas, stock y lista de la compra.",
+    "display": "standalone",
+    "icons": [
+        {
+            "purpose": "any",
+            "sizes": "192x192",
+            "src": "icon.svg",
+            "type": "image/svg+xml"
+        },
+        {
+            "purpose": "any",
+            "sizes": "512x512",
+            "src": "icon.svg",
+            "type": "image/svg+xml"
+        },
+        {
+            "purpose": "maskable",
+            "sizes": "any",
+            "src": "icon.svg",
+            "type": "image/svg+xml"
+        }
+    ],
+    "lang": "es",
+    "name": "Men\u00fa Semanal",
+    "orientation": "portrait",
+    "scope": "./",
+    "short_name": "Men\u00fa Semanal",
+    "start_url": "./",
+    "theme_color": "#2c2c2c"
+}
