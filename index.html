@@ -650,6 +650,7 @@
       <div class="flex items-center justify-between flex-wrap gap-8 mb-16">
         <div class="card-title" style="margin-bottom:0">📦 Stock disponible</div>
         <div class="flex gap-8 flex-wrap">
+          <button class="btn btn-secondary" onclick="limpiarDuplicados()">🧹 Limpiar duplicados</button>
           <button class="btn btn-secondary" onclick="agregarIngredienteStock()">➕ Ingrediente</button>
           <button class="btn btn-primary" onclick="guardarStock()">💾 Guardar cambios</button>
         </div>
@@ -776,6 +777,7 @@
       <span>Ingrediente</span><span>Cantidad</span><span>Unidad</span><span></span>
     </div>
     <div id="ingredientes-container"></div>
+    <datalist id="ingredientes-existentes"></datalist>
 
     <div class="btn-group">
       <button class="btn btn-primary" onclick="guardarReceta()">💾 Guardar receta</button>
@@ -2207,6 +2209,7 @@ function abrirModalReceta(id = null) {
   const ings = receta ? (receta.ingredientes || []) : [{ nombre: '', cantidad: '', unidad: 'g' }];
   ings.forEach(ing => agregarFilaIngrediente(ing));
   if (ings.length === 0) agregarFilaIngrediente();
+  actualizarDatalistIngredientes();
 
   document.getElementById('modal-receta').classList.remove('hidden');
   document.getElementById('receta-nombre').focus();
@@ -2219,7 +2222,7 @@ function agregarFilaIngrediente(ing = {}) {
   const row = document.createElement('div');
   row.className = 'ingredient-row';
   row.innerHTML = `
-    <input type="text" placeholder="Ingrediente" value="${ing.nombre || ''}" class="ing-nombre">
+    <input type="text" placeholder="Ingrediente" value="${ing.nombre || ''}" class="ing-nombre" list="ingredientes-existentes" autocomplete="off" onchange="avisoIngredienteParecido(this)">
     <input type="number" placeholder="Cant." value="${ing.cantidad || ''}" class="ing-cantidad" min="0" step="0.1">
     <select class="ing-unidad">
       ${UNIDADES.map(u => `<option value="${u}" ${ing.unidad === u ? 'selected' : ''}>${u}</option>`).join('')}
@@ -2284,7 +2287,7 @@ function guardarReceta() {
 
 function actualizarStockConIngredientes(receta) {
   (receta.ingredientes || []).forEach(ing => {
-    const existe = state.stock.find(s => s.ingrediente.toLowerCase() === ing.nombre.toLowerCase());
+    const existe = state.stock.find(s => normalizarNombreIngrediente(s.ingrediente) === normalizarNombreIngrediente(ing.nombre));
     if (!existe) {
       state.stock.push({ ingrediente: ing.nombre, unidad: ing.unidad, cantidad_disponible: 0 });
     }
@@ -3497,6 +3500,220 @@ async function importarRecetasFase2() {
     importandoFase2 = false;
   }
 }
+
+/* INICIO_LIMPIEZA_DUPLICADOS */
+// ═══════════════════════════════════════════════════════
+// LIMPIEZA DE INGREDIENTES DUPLICADOS
+// Detecta nombres que solo difieren en acentos, mayúsculas o
+// en el «de» intermedio («Taquitos jamón» / «Taquitos de
+// jamón»), siempre con la misma unidad, y los fusiona en la
+// forma con «de». Caso especial confirmado por Jacobo:
+// «Garbanzos» y «Tarro de garbanzos» son lo mismo. En cambio
+// «Lentejas» (g) y «Tarro de lentejas» (unidades) no lo son
+// y nunca se fusionan: distinta unidad, nunca se toca.
+// ═══════════════════════════════════════════════════════
+function normalizarNombreIngrediente(nombre) {
+  return String(nombre || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+// Clave de agrupación: sin el «de» intermedio.
+function claveIngrediente(nombre) {
+  const palabras = normalizarNombreIngrediente(nombre).split(' ');
+  return palabras.filter((palabra, i) => !(palabra === 'de' && i > 0 && i < palabras.length - 1)).join(' ');
+}
+const ALIAS_INGREDIENTES = { 'garbanzos': 'Tarro de garbanzos' };
+function claveFusionIngrediente(nombre) {
+  const normalizado = normalizarNombreIngrediente(nombre);
+  if (ALIAS_INGREDIENTES[normalizado]) return claveIngrediente(ALIAS_INGREDIENTES[normalizado]);
+  return claveIngrediente(nombre);
+}
+function nombreCanonicoIngrediente(nombres, clave) {
+  const alias = Object.values(ALIAS_INGREDIENTES).find(canonico => claveIngrediente(canonico) === clave);
+  if (alias) return alias;
+  const conDe = nombres.find(nombre => /\sde\s/i.test(' ' + nombre.trim() + ' ') && claveIngrediente(nombre) === clave);
+  return conDe || nombres[0];
+}
+
+// Plan de fusiones a partir de recetas y stock, sin tocar nada.
+function planLimpiezaDuplicados(recetas, stock) {
+  const grupos = new Map(); // clave|unidad -> { clave, unidad, nombres: Map, filasStock: [] }
+  const registrar = (nombre, unidad) => {
+    if (!nombre || !String(nombre).trim()) return null;
+    const clave = claveFusionIngrediente(nombre);
+    const id = clave + '|' + unidad;
+    if (!grupos.has(id)) grupos.set(id, { clave, unidad, nombres: new Map(), filasStock: [] });
+    const grupo = grupos.get(id);
+    const limpio = String(nombre).trim();
+    grupo.nombres.set(limpio, (grupo.nombres.get(limpio) || 0) + 1);
+    return grupo;
+  };
+  (stock || []).forEach(fila => {
+    const grupo = registrar(fila.ingrediente, fila.unidad);
+    if (grupo) grupo.filasStock.push(fila);
+  });
+  (recetas || []).forEach(receta => (receta.ingredientes || []).forEach(ing => registrar(ing.nombre, ing.unidad)));
+
+  const fusiones = [];
+  grupos.forEach(grupo => {
+    const nombres = [...grupo.nombres.keys()];
+    const canonico = nombreCanonicoIngrediente(nombres, grupo.clave);
+    const aRenombrar = nombres.filter(nombre => nombre !== canonico);
+    const filasDuplicadas = grupo.filasStock.length > 1;
+    if (!aRenombrar.length && !filasDuplicadas) return;
+    const stockResultante = Math.round(grupo.filasStock.reduce(
+      (total, fila) => total + (parseFloat(fila.cantidad_disponible) || 0), 0) * 100) / 100;
+    aRenombrar.forEach(nombre => {
+      const recetasAfectadas = (recetas || [])
+        .filter(receta => (receta.ingredientes || []).some(ing =>
+          normalizarNombreIngrediente(ing.nombre) === normalizarNombreIngrediente(nombre) && ing.unidad === grupo.unidad))
+        .map(receta => receta.nombre);
+      fusiones.push({ de: nombre, a: canonico, unidad: grupo.unidad, stockResultante, recetas: recetasAfectadas });
+    });
+    if (!aRenombrar.length && filasDuplicadas) {
+      fusiones.push({ de: canonico, a: canonico, unidad: grupo.unidad, stockResultante, recetas: [] });
+    }
+  });
+  return fusiones.sort((x, y) => x.a.localeCompare(y.a, 'es') || x.de.localeCompare(y.de, 'es'));
+}
+
+// Aplica el plan sobre copias: renombra en recetas (sumando si
+// una receta tuviera ambos nombres) y suma el stock en la
+// fila canónica, eliminando las duplicadas.
+function aplicarLimpiezaDuplicados(recetasActuales, stockActual) {
+  const recetas = JSON.parse(JSON.stringify(recetasActuales || []));
+  let stock = JSON.parse(JSON.stringify(stockActual || []));
+  const fusiones = planLimpiezaDuplicados(recetas, stock);
+  if (!fusiones.length) return { recetas, stock, fusiones };
+
+  fusiones.forEach(fusion => {
+    if (fusion.de !== fusion.a) {
+      recetas.forEach(receta => {
+        let cambio = false;
+        (receta.ingredientes || []).forEach(ing => {
+          if (normalizarNombreIngrediente(ing.nombre) === normalizarNombreIngrediente(fusion.de) && ing.unidad === fusion.unidad) {
+            ing.nombre = fusion.a;
+            cambio = true;
+          }
+        });
+        if (!cambio) return;
+        const fusionados = [];
+        (receta.ingredientes || []).forEach(ing => {
+          const previo = fusionados.find(otro =>
+            normalizarNombreIngrediente(otro.nombre) === normalizarNombreIngrediente(ing.nombre) && otro.unidad === ing.unidad);
+          if (previo) previo.cantidad = Math.round(((parseFloat(previo.cantidad) || 0) + (parseFloat(ing.cantidad) || 0)) * 100) / 100;
+          else fusionados.push(ing);
+        });
+        receta.ingredientes = fusionados;
+      });
+    }
+    const filas = stock.filter(fila =>
+      claveFusionIngrediente(fila.ingrediente) === claveFusionIngrediente(fusion.a) && fila.unidad === fusion.unidad);
+    if (!filas.length) return;
+    const canonica = filas.find(fila => fila.ingrediente === fusion.a) || filas[0];
+    canonica.ingrediente = fusion.a;
+    canonica.cantidad_disponible = fusion.stockResultante;
+    stock = stock.filter(fila => fila === canonica || !filas.includes(fila));
+  });
+
+  return { recetas, stock, fusiones };
+}
+
+// Prevención: autocompletado con los ingredientes existentes
+// y aviso si el nombre escrito se parece a uno ya existente.
+function nombresIngredientesExistentes() {
+  const nombres = new Map();
+  (state.stock || []).forEach(fila => { if (fila.ingrediente) nombres.set(fila.ingrediente, fila.unidad); });
+  (state.recetas || []).forEach(receta => (receta.ingredientes || []).forEach(ing => {
+    if (ing.nombre && !nombres.has(ing.nombre)) nombres.set(ing.nombre, ing.unidad);
+  }));
+  return nombres;
+}
+function actualizarDatalistIngredientes() {
+  const lista = document.getElementById('ingredientes-existentes');
+  if (!lista) return;
+  lista.innerHTML = [...nombresIngredientesExistentes().keys()]
+    .sort((a, b) => a.localeCompare(b, 'es'))
+    .map(nombre => `<option value="${nombre.replace(/"/g, '&quot;')}"></option>`).join('');
+}
+function avisoIngredienteParecido(input) {
+  const nombre = input.value.trim();
+  if (!nombre) return;
+  const existentes = nombresIngredientesExistentes();
+  const fila = input.closest('.ingredient-row');
+  const selectorUnidad = fila ? fila.querySelector('.ing-unidad') : null;
+  if (existentes.has(nombre)) {
+    if (selectorUnidad) selectorUnidad.value = existentes.get(nombre);
+    return;
+  }
+  const parecido = [...existentes.keys()].find(existente =>
+    claveFusionIngrediente(existente) === claveFusionIngrediente(nombre));
+  if (parecido) {
+    showToast(`«${nombre}» se parece a «${parecido}», que ya existe. Usa ese nombre para no duplicarlo.`, 'error');
+  }
+}
+
+let limpiandoDuplicados = false;
+async function limpiarDuplicados() {
+  if (limpiandoDuplicados) return;
+  if (state.cargando) {
+    showToast('Espera a que terminen de cargar tus datos', 'error');
+    return;
+  }
+  const fusiones = planLimpiezaDuplicados(state.recetas, state.stock);
+  if (!fusiones.length) {
+    showToast('No hay ingredientes duplicados que limpiar ✓', 'success');
+    return;
+  }
+  const detalle = fusiones.map(fusion => {
+    const recetas = fusion.recetas.length ? ` · recetas: ${fusion.recetas.join(', ')}` : '';
+    return fusion.de === fusion.a
+      ? `• «${fusion.a}» (${fusion.unidad}): filas de stock repetidas → ${fusion.stockResultante} ${fusion.unidad}`
+      : `• «${fusion.de}» → «${fusion.a}» (${fusion.unidad}) · stock resultante: ${fusion.stockResultante} ${fusion.unidad}${recetas}`;
+  }).join('\n');
+  const confirmado = confirm(
+    'Se fusionarán estos ingredientes duplicados:\n\n' + detalle +
+    '\n\nSe actualizarán las recetas que usen el nombre viejo y se sumará el stock. ¿Seguir?'
+  );
+  if (!confirmado) return;
+  if (!state.config.scriptUrl) {
+    showToast('No hay Apps Script configurado: no se ha cambiado nada', 'error');
+    return;
+  }
+  if (!ensureWriteToken()) return;
+
+  const resultado = aplicarLimpiezaDuplicados(state.recetas, state.stock);
+  limpiandoDuplicados = true;
+  state.recetas = resultado.recetas;
+  state.stock = resultado.stock;
+  marcarCambios();
+  renderRecetas();
+  renderStock();
+  generarListaCompra();
+  showToast('Guardando la limpieza en Sheets…');
+  try {
+    const ingredientes = [];
+    state.recetas.forEach(receta => (receta.ingredientes || []).forEach(ing => ingredientes.push({ receta_id: receta.id, ...ing })));
+    const results = await Promise.all([
+      scriptPost('saveRecetas', { recetas: state.recetas }),
+      scriptPost('saveIngredientes', { ingredientes }),
+      scriptPost('saveStock', { stock: state.stock }),
+    ]);
+    if (results.every(Boolean)) {
+      limpiarCambios();
+      showToast(`Duplicados limpiados ✓ ${resultado.fusiones.length} fusiones`, 'success');
+    } else {
+      marcarCambios();
+      showToast('No se pudo guardar todo en Sheets. Los cambios quedan sin guardar; revisa el token y vuelve a intentarlo.', 'error');
+    }
+  } finally {
+    limpiandoDuplicados = false;
+  }
+}
+/* FIN_LIMPIEZA_DUPLICADOS */
 
 function tipoLabel(t) {
   return { comida: '🌞 Comida', cena: '🌙 Cena', ambas: '🌞🌙 Ambas' }[t] || t;
