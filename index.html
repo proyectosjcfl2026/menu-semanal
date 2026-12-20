@@ -4,6 +4,13 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>🍽️ Menú Semanal</title>
+<meta name="theme-color" content="#2c2c2c">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Menú Semanal">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
 <link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@400;700;900&family=DM+Sans:wght@300;400;500;600&display=swap" rel="stylesheet">
 <style>
   :root {
@@ -615,6 +622,54 @@
   }
   .loading-state { text-align:center; padding:32px 16px; color:var(--gray-mid); font-size:0.92rem; }
   .btn:disabled { opacity: 0.55; cursor: wait; transform: none; }
+
+  /* ── SIN CONEXIÓN / PWA ── */
+  #offline-banner {
+    display:none; background:#fff8e6; color:#6b4e00; border-bottom:2px solid var(--gold);
+    padding:12px 18px; font-size:0.95rem; line-height:1.45;
+  }
+  #offline-banner.visible { display:block; }
+  #btn-instalar-pwa { display:none; }
+
+  /* ── MODO COCINA ── */
+  #modo-cocina {
+    position:fixed; inset:0; z-index:1000; background:var(--cream); color:var(--charcoal);
+    overflow-y:auto; padding:20px 18px 48px; font-size:1.2rem; line-height:1.55;
+  }
+  #modo-cocina.hidden { display:none; }
+  .cocina-wrap { max-width:820px; margin:0 auto; }
+  .cocina-cabecera { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; }
+  .cocina-titulo { font-family:'Playfair Display',serif; font-size:2.15rem; line-height:1.12; margin:6px 0 10px; }
+  .cocina-meta { color:var(--gray-mid); font-size:1.05rem; margin-bottom:18px; }
+  .cocina-cerrar {
+    flex:0 0 auto; border:0; border-radius:999px; background:var(--charcoal); color:white;
+    font-size:1.05rem; font-weight:700; padding:13px 18px; cursor:pointer;
+  }
+  .cocina-raciones {
+    display:flex; align-items:center; gap:12px; flex-wrap:wrap; background:white;
+    border:1px solid var(--gray-light); border-radius:var(--radius); padding:14px; margin:18px 0;
+  }
+  .cocina-raciones button {
+    width:48px; height:48px; border-radius:50%; border:1px solid var(--gray-light);
+    background:var(--warm-white); color:var(--charcoal); font-size:1.45rem; cursor:pointer;
+  }
+  .cocina-seccion { font-family:'Playfair Display',serif; font-size:1.55rem; margin:28px 0 12px; }
+  .cocina-lista { list-style:none; display:grid; gap:10px; }
+  .cocina-item {
+    display:flex; gap:14px; align-items:flex-start; background:white; border:1px solid var(--gray-light);
+    border-radius:var(--radius); padding:16px; cursor:pointer;
+  }
+  .cocina-item input[type="checkbox"] { width:30px; height:30px; flex:0 0 30px; margin-top:3px; accent-color:var(--terracotta); }
+  .cocina-item.hecho { opacity:0.55; }
+  .cocina-item.hecho .cocina-texto { text-decoration:line-through; }
+  .cocina-cantidad { font-weight:700; white-space:nowrap; }
+  .cocina-paso-numero { font-weight:800; color:var(--terracotta); flex:0 0 auto; }
+  .cocina-aviso { background:#fff8e6; border:1px solid var(--gold); border-radius:var(--radius); padding:14px 16px; margin:16px 0; }
+  @media(max-width:480px) {
+    #modo-cocina { font-size:1.12rem; padding:16px 13px 42px; }
+    .cocina-titulo { font-size:1.85rem; }
+    .cocina-cerrar { padding:11px 14px; }
+  }
 </style>
 </head>
 <body>
@@ -628,8 +683,13 @@
     </div>
     <div class="subtitle">Planificador familiar · 3-4 personas</div>
   </div>
-  <button class="btn btn-secondary btn-sm" onclick="openConfig()">⚙️ Config</button>
+  <div style="display:flex;gap:8px;align-items:center;">
+    <button class="btn btn-secondary btn-sm" id="btn-instalar-pwa" onclick="instalarPwa()">⬇️ Instalar</button>
+    <button class="btn btn-secondary btn-sm" onclick="openConfig()">⚙️ Config</button>
+  </div>
 </header>
+
+<div id="offline-banner" role="status" aria-live="polite"></div>
 
 <!-- CONFIG BANNER -->
 <div id="config-banner">
@@ -941,7 +1001,8 @@
     <button class="modal-close" onclick="cerrarModal('modal-receta-detalle')">✕</button>
     <div id="receta-detalle-contenido"></div>
     <div class="btn-group">
-      <button class="btn btn-primary" onclick="editarDesdeDetalle()">✏️ Editar</button>
+      <button class="btn btn-primary" onclick="abrirModoCocinaDesdeDetalle()">🍳 Modo cocina</button>
+      <button class="btn btn-secondary" onclick="editarDesdeDetalle()">✏️ Editar</button>
       <button class="btn btn-secondary" onclick="duplicarDesdeDetalle()">📋 Duplicar</button>
       <button class="btn btn-secondary" onclick="cerrarModal('modal-receta-detalle')">Cerrar</button>
     </div>
@@ -1117,6 +1178,34 @@
   </div>
 </div>
 
+<!-- ── MODO COCINA ── -->
+<div id="modo-cocina" class="hidden" role="dialog" aria-modal="true" aria-labelledby="cocina-titulo">
+  <div class="cocina-wrap">
+    <div class="cocina-cabecera">
+      <div>
+        <div style="font-weight:700;letter-spacing:1px;text-transform:uppercase;color:var(--terracotta);">🍳 Modo cocina</div>
+        <h2 class="cocina-titulo" id="cocina-titulo">Receta</h2>
+        <div class="cocina-meta" id="cocina-meta"></div>
+      </div>
+      <button class="cocina-cerrar" onclick="cerrarModoCocina()">✕ Cerrar</button>
+    </div>
+    <div id="cocina-aviso"></div>
+    <div class="cocina-raciones" aria-label="Raciones">
+      <strong>Raciones:</strong>
+      <button onclick="cambiarRacionesCocina(-1)" aria-label="Una ración menos">−</button>
+      <strong id="cocina-raciones-numero" style="font-size:1.45rem;min-width:2ch;text-align:center;">4</strong>
+      <button onclick="cambiarRacionesCocina(1)" aria-label="Una ración más">+</button>
+      <span id="cocina-base" style="color:var(--gray-mid);"></span>
+    </div>
+    <h3 class="cocina-seccion">🥄 Ingredientes</h3>
+    <ul class="cocina-lista" id="cocina-ingredientes"></ul>
+    <h3 class="cocina-seccion">👩‍🍳 Elaboración</h3>
+    <ol class="cocina-lista" id="cocina-pasos"></ol>
+    <div id="cocina-notas"></div>
+    <button class="cocina-cerrar" style="margin-top:34px;" onclick="cerrarModoCocina()">✕ Cerrar modo cocina</button>
+  </div>
+</div>
+
 <!-- TOAST -->
 <div id="toast"></div>
 
@@ -1154,6 +1243,9 @@ let state = {
   perfilSemana: null,
   extrasCompra: {},
   congelador: [],
+  sinConexion: false,
+  ultimaCargaEn: null,
+  cocina: null,
 };
 
 // ═══════════════════════════════════════════════════════
@@ -1244,6 +1336,113 @@ function guardarConfigLocal() {
 }
 
 // ═══════════════════════════════════════════════════════
+// PWA Y LECTURA SIN CONEXIÓN (fase 2, punto 9)
+// El service worker cachea solo la app; la última semana
+// cargada se guarda aparte en localStorage, sin Config ni
+// token. Sin conexión se puede leer y cocinar, pero no
+// guardar cambios en Sheets.
+// ═══════════════════════════════════════════════════════
+const ULTIMA_CARGA_KEY = 'menu_ultima_carga_v1';
+let promptInstalacionPwa = null;
+
+function guardarUltimaCargaLocal() {
+  if (state.sinConexion || !state.recetas.length) return;
+  try {
+    const snapshot = snapshotUltimaCarga(state, new Date().toISOString());
+    localStorage.setItem(ULTIMA_CARGA_KEY, JSON.stringify(snapshot));
+    state.ultimaCargaEn = snapshot.guardadoEn;
+  } catch(e) {}
+}
+function cargarUltimaCargaLocal() {
+  try {
+    const snapshot = JSON.parse(localStorage.getItem(ULTIMA_CARGA_KEY) || 'null');
+    if (!snapshotUltimaCargaValido(snapshot)) return false;
+    state.recetas = snapshot.recetas;
+    state.stock = snapshot.stock;
+    state.menu = snapshot.menu;
+    state.listaCompra = snapshot.listaCompra || [];
+    state.comensales = snapshot.comensales || {};
+    state.bloqueos = snapshot.bloqueos || {};
+    state.perfilSemana = snapshot.perfilSemana || state.perfilSemana;
+    state.extrasCompra = snapshot.extrasCompra || {};
+    state.congelador = snapshot.congelador || [];
+    state.menuCole = snapshot.menuCole || state.menuCole;
+    if (snapshot.sabadoSemana) state.sabadoSemana = snapshot.sabadoSemana;
+    state.ultimaCargaEn = snapshot.guardadoEn || null;
+    state.sinConexion = true;
+    return true;
+  } catch(e) { return false; }
+}
+function actualizarBannerSinConexion() {
+  const banner = document.getElementById('offline-banner');
+  if (!banner) return;
+  if (!state.sinConexion) {
+    banner.classList.remove('visible');
+    banner.textContent = '';
+    return;
+  }
+  const fecha = state.ultimaCargaEn
+    ? new Date(state.ultimaCargaEn).toLocaleString('es-ES',
+        { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' })
+    : 'la última vez';
+  banner.textContent = '📴 Sin conexión: estás viendo los datos de la última carga (' +
+    fecha + '). Puedes consultar el menú, la compra y el modo cocina, ' +
+    'pero no se guardarán cambios hasta que vuelva la conexión.';
+  banner.classList.add('visible');
+}
+function bloquearSiSinConexion() {
+  if (!state.sinConexion) return false;
+  showToast('Sin conexión: no se guardan cambios. Vuelve a intentarlo con conexión.', 'error');
+  actualizarBannerSinConexion();
+  return true;
+}
+function registrarPwa() {
+  window.addEventListener('beforeinstallprompt', e => {
+    e.preventDefault();
+    promptInstalacionPwa = e;
+    const boton = document.getElementById('btn-instalar-pwa');
+    if (boton) boton.style.display = '';
+  });
+  window.addEventListener('appinstalled', () => {
+    promptInstalacionPwa = null;
+    const boton = document.getElementById('btn-instalar-pwa');
+    if (boton) boton.style.display = 'none';
+    showToast('Menú Semanal instalado ✓', 'success');
+  });
+  window.addEventListener('offline', () => {
+    if (!state.cargando && state.recetas.length) {
+      state.sinConexion = true;
+      actualizarBannerSinConexion();
+    }
+  });
+  window.addEventListener('online', () => {
+    if (state.sinConexion) {
+      state.sinConexion = false;
+      actualizarBannerSinConexion();
+      showToast('Conexión recuperada: recargando datos…');
+      loadFromSheets();
+    }
+  });
+  if ('serviceWorker' in navigator &&
+      (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js').then(registro => {
+      registro.update().catch(() => {});
+    }).catch(() => {});
+  }
+}
+async function instalarPwa() {
+  if (!promptInstalacionPwa) {
+    showToast('En Brave: menú ⋮ → Instalar aplicación / Añadir a pantalla de inicio');
+    return;
+  }
+  promptInstalacionPwa.prompt();
+  await promptInstalacionPwa.userChoice.catch(() => null);
+  promptInstalacionPwa = null;
+  const boton = document.getElementById('btn-instalar-pwa');
+  if (boton) boton.style.display = 'none';
+}
+
+// ═══════════════════════════════════════════════════════
 // INIT
 // ═══════════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', () => {
@@ -1254,6 +1453,7 @@ document.addEventListener('DOMContentLoaded', () => {
   cargarPerfilSemana();
   cargarExtrasCompra();
   cargarCongelador();
+  registrarPwa();
   renderSemanaLabel();
   loadFromSheets();
   //renderMenuGrid();
@@ -1327,7 +1527,7 @@ function renderMenuGrid() {
       <div class="menu-day-header ${esFinDe ? 'weekend' : ''}">${DIAS_CORTOS[i]} ${fechaDia.getDate()}/${fechaDia.getMonth() + 1}<button class="hueco-btn" title="Regenerar este día (respeta los candados)" onclick="event.stopPropagation(); regenerarDia('${dia}')">🎲 día</button></div>
       ${perfilHtml}
       <div class="menu-slot ${estaBloqueado(dia, 'comida') && comidaSlot?.receta_id ? 'hueco-bloqueado' : ''}" onclick="abrirModalSlot('${dia}','comida')">
-  <div class="menu-slot-label">🌞 Comida ${botonesHueco(dia, 'comida')}</div>
+  <div class="menu-slot-label">🌞 Comida ${botonesHueco(dia, 'comida', recetaComida?.id)}</div>
 
   ${recetaComida
     ? `
@@ -1363,7 +1563,7 @@ function renderMenuGrid() {
 </div>
 
 <div class="menu-slot ${estaBloqueado(dia, 'cena') && cenaSlot?.receta_id ? 'hueco-bloqueado' : ''}" onclick="abrirModalSlot('${dia}','cena')">
-  <div class="menu-slot-label">🌙 Cena ${botonesHueco(dia, 'cena')}</div>
+  <div class="menu-slot-label">🌙 Cena ${botonesHueco(dia, 'cena', recetaCena?.id)}</div>
 
   ${recetaCena
     ? `
@@ -2462,9 +2662,12 @@ function alternarBloqueo(dia, turno) {
   guardarBloqueos();
   renderMenuGrid();
 }
-function botonesHueco(dia, turno) {
+function botonesHueco(dia, turno, recetaId) {
   const bloqueado = estaBloqueado(dia, turno);
-  return `<button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','${turno}')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, turno, perfilSemanaActual())}</button>` +
+  return (recetaId
+      ? `<button class="hueco-btn" title="Modo cocina con las raciones de este hueco" onclick="event.stopPropagation(); abrirModoCocinaHueco('${dia}','${turno}')">🍳</button>`
+      : '') +
+    `<button class="comensales-btn" title="Comensales: tocar para cambiar entre 2 y 4" onclick="event.stopPropagation(); alternarComensales('${dia}','${turno}')">👥 ${comensalesHueco(comensalesSemanaActual(), dia, turno, perfilSemanaActual())}</button>` +
     `<button class="hueco-btn" title="${bloqueado ? 'Bloqueado: tocar para desbloquear' : 'Bloquear este hueco al generar'}" onclick="event.stopPropagation(); alternarBloqueo('${dia}','${turno}')">${bloqueado ? '🔒' : '🔓'}</button>` +
     `<button class="hueco-btn" title="Regenerar solo este hueco" onclick="event.stopPropagation(); regenerarHueco('${dia}','${turno}')">🎲</button>`;
 }
@@ -2585,6 +2788,7 @@ function limpiarMenu() {
 }
 
 async function guardarMenu() {
+  if (bloquearSiSinConexion()) return;
   //saveLocal();
   if (state.config.sheetId && state.config.apiKey) {
     const ok = await saveMenuToSheets();
@@ -2896,6 +3100,7 @@ function agregarFilaIngrediente(ing = {}) {
 }
 
 function guardarReceta() {
+  if (bloquearSiSinConexion()) return;
   const nombre = document.getElementById('receta-nombre').value.trim();
   if (!nombre) { showToast('El nombre es obligatorio', 'error'); return; }
 
@@ -3008,6 +3213,7 @@ function renderRecetas() {
 }
 
 function eliminarReceta(id) {
+  if (bloquearSiSinConexion()) return;
   if (!confirm('¿Eliminar esta receta?')) return;
   state.recetas = state.recetas.filter(r => r.id !== id);
   // Limpiar del menú
@@ -4469,6 +4675,7 @@ function eliminarStock(i) {
 }
 
 async function guardarStock() {
+  if (bloquearSiSinConexion()) return;
   if (state.config.scriptUrl) {
     const ok = await saveStockToSheets();
     if (ok) limpiarCambios();
@@ -4657,6 +4864,236 @@ function calcularNecesidadesCompra(menu, recetas, comensalesSemana, perfilSemana
   }));
 }
 /* FIN_COMENSALES_FASE2 */
+
+/* INICIO_MODO_COCINA_PWA_FASE2 */
+// ═══════════════════════════════════════════════════════
+// MODO COCINA Y PWA (fase 2, puntos 8 y 9)
+// Funciones puras de escalado/pasos y de la copia local de la
+// última carga. La copia es una lista blanca: nunca incluye
+// Config, claves ni el token de escritura.
+// ═══════════════════════════════════════════════════════
+function formatearCantidadCocina(n) {
+  const valor = Math.round((parseFloat(n) || 0) * 100) / 100;
+  return String(valor).replace('.', ',');
+}
+
+// Ingredientes escalados a las raciones pedidas, con la misma
+// base (reutilizables 6, resto 4) y el mismo redondeo sensato
+// que la lista de la compra.
+function ingredientesModoCocina(receta, raciones) {
+  const base = baseRacionesReceta(receta);
+  const total = Math.max(1, Math.min(24, parseInt(raciones, 10) || base));
+  const factor = total / base;
+  return {
+    base,
+    raciones: total,
+    ingredientes: ((receta && receta.ingredientes) || []).map(ing => {
+      const exacta = (parseFloat(ing.cantidad) || 0) * factor;
+      const cantidad = exacta > 0
+        ? redondearCantidadCompra(exacta, ing.unidad, false) : 0;
+      return {
+        nombre: ing.nombre,
+        unidad: ing.unidad || '',
+        cantidad,
+        cantidadExacta: Math.round(exacta * 100) / 100,
+        textoCantidad: cantidad > 0
+          ? formatearCantidadCocina(cantidad) + (ing.unidad ? ' ' + ing.unidad : '')
+          : 'al gusto',
+      };
+    }),
+  };
+}
+
+// Raciones a cocinar desde un hueco del menú: en el hueco de
+// origen se suman los restos enlazados (domingo 4 + martes 2
+// = 6); en un hueco reutilizado solo se recalienta su parte.
+function racionesCocinaHueco(menu, recetas, dia, turno, comensalesSemana, perfilSemana) {
+  const clave = dia + '_' + turno;
+  const vinculos = vinculosReutilizados(menu, recetas);
+  const propios = comensalesHueco(comensalesSemana, dia, turno, perfilSemana);
+  if (vinculos[clave]) {
+    return { raciones: propios, esResto: true, origen: vinculos[clave] };
+  }
+  let total = propios;
+  Object.entries(vinculos).forEach(([claveResto, origen]) => {
+    if (origen !== clave) return;
+    const corte = claveResto.lastIndexOf('_');
+    total += comensalesHueco(comensalesSemana,
+      claveResto.slice(0, corte), claveResto.slice(corte + 1), perfilSemana);
+  });
+  return { raciones: total, esResto: false, origen: null };
+}
+
+// Elaboración en pasos: respeta líneas y numeración si las hay;
+// si viene en un párrafo, separa por frases.
+function pasosElaboracion(texto) {
+  let limpio = String(texto || '').trim()
+    .replace(/^elaboraci[oó]n\s*:\s*/i, '').trim();
+  if (!limpio) return [];
+  let partes = limpio.split(/\n+/).map(p => p.trim()).filter(Boolean);
+  if (partes.length === 1) {
+    partes = limpio
+      .replace(/([.!?])\s+(?=[A-ZÁÉÍÓÚÑ0-9])/g, '$1\n')
+      .split(/\n+/).map(p => p.trim()).filter(Boolean);
+  }
+  return partes
+    .map(p => p.replace(/^(?:paso\s*)?\d+\s*[.)\-:]\s*/i, '').trim())
+    .filter(Boolean);
+}
+
+function instruccionesRecetaCocina(receta) {
+  const notas = String((receta && receta.notas) || '');
+  const corte = notas.search(/elaboraci[oó]n\s*:/i);
+  return corte >= 0
+    ? notas.slice(corte).replace(/^elaboraci[oó]n\s*:\s*/i, '').trim() : '';
+}
+
+// Copia local para leer sin conexión. Lista blanca expresa:
+// menú, recetas, stock, compra y ajustes de semana de este
+// navegador. Fuera Config y token, siempre.
+function snapshotUltimaCarga(estado, guardadoEn) {
+  const copia = valor => JSON.parse(JSON.stringify(valor ?? null));
+  return {
+    version: 1,
+    guardadoEn: guardadoEn || new Date().toISOString(),
+    sabadoSemana: estado.sabadoSemana || null,
+    recetas: copia(estado.recetas || []),
+    stock: copia(estado.stock || []),
+    menu: copia(estado.menu || {}),
+    listaCompra: copia(estado.listaCompra || []),
+    comensales: copia(estado.comensales || {}),
+    bloqueos: copia(estado.bloqueos || {}),
+    perfilSemana: copia(estado.perfilSemana || null),
+    extrasCompra: copia(estado.extrasCompra || {}),
+    congelador: copia(estado.congelador || []),
+    menuCole: copia(estado.menuCole || null),
+  };
+}
+
+function snapshotUltimaCargaValido(snapshot) {
+  return !!(snapshot && snapshot.version === 1 &&
+    Array.isArray(snapshot.recetas) && Array.isArray(snapshot.stock) &&
+    snapshot.menu && typeof snapshot.menu === 'object');
+}
+/* FIN_MODO_COCINA_PWA_FASE2 */
+
+// ── Modo cocina: pantalla completa y Wake Lock ──
+let wakeLockCocina = null;
+async function pedirWakeLockCocina() {
+  try {
+    if ('wakeLock' in navigator && document.visibilityState === 'visible') {
+      wakeLockCocina = await navigator.wakeLock.request('screen');
+    }
+  } catch(e) { wakeLockCocina = null; }
+}
+async function liberarWakeLockCocina() {
+  try { if (wakeLockCocina) await wakeLockCocina.release(); } catch(e) {}
+  wakeLockCocina = null;
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && state.cocina) pedirWakeLockCocina();
+});
+
+function abrirModoCocina(recetaId, raciones, aviso) {
+  const receta = state.recetas.find(r => r.id === recetaId);
+  if (!receta) return;
+  state.cocina = {
+    recetaId,
+    raciones: raciones || baseRacionesReceta(receta),
+    aviso: aviso || '',
+    ingredientesHechos: new Set(),
+    pasosHechos: new Set(),
+  };
+  renderModoCocina();
+  document.getElementById('modo-cocina').classList.remove('hidden');
+  document.body.style.overflow = 'hidden';
+  document.getElementById('modo-cocina').scrollTop = 0;
+  pedirWakeLockCocina();
+}
+function abrirModoCocinaDesdeDetalle() {
+  const id = state.detalleRecetaId;
+  cerrarModal('modal-receta-detalle');
+  const receta = state.recetas.find(r => r.id === id);
+  if (receta) abrirModoCocina(id, baseRacionesReceta(receta),
+    'Cantidades para la base de la receta; ajusta las raciones si cocinas para más o menos.');
+}
+function abrirModoCocinaHueco(dia, turno) {
+  const slot = state.menu[dia + '_' + turno];
+  if (!slot || !slot.receta_id) return;
+  const info = racionesCocinaHueco(state.menu, state.recetas, dia, turno,
+    comensalesSemanaActual(), perfilSemanaActual());
+  const aviso = info.esResto
+    ? 'Este hueco es resto de ' + info.origen.replace('_', ' ') +
+      ': cantidades para recalentar esta parte.'
+    : (info.raciones > comensalesHueco(comensalesSemanaActual(), dia, turno, perfilSemanaActual())
+      ? 'Incluye las raciones del resto enlazado de esta semana.'
+      : '');
+  abrirModoCocina(slot.receta_id, info.raciones, aviso);
+}
+function cerrarModoCocina() {
+  state.cocina = null;
+  document.getElementById('modo-cocina').classList.add('hidden');
+  document.body.style.overflow = '';
+  liberarWakeLockCocina();
+}
+function cambiarRacionesCocina(delta) {
+  if (!state.cocina) return;
+  state.cocina.raciones = Math.max(1, Math.min(24, state.cocina.raciones + delta));
+  renderModoCocina();
+}
+function alternarHechoCocina(tipo, indice, marcado) {
+  if (!state.cocina) return;
+  const conjunto = tipo === 'ingrediente'
+    ? state.cocina.ingredientesHechos : state.cocina.pasosHechos;
+  if (marcado) conjunto.add(indice); else conjunto.delete(indice);
+  renderModoCocina();
+}
+function renderModoCocina() {
+  if (!state.cocina) return;
+  const receta = state.recetas.find(r => r.id === state.cocina.recetaId);
+  if (!receta) { cerrarModoCocina(); return; }
+  const datos = ingredientesModoCocina(receta, state.cocina.raciones);
+  const detalle = detalleReceta(receta);
+  const pasos = pasosElaboracion(instruccionesRecetaCocina(receta));
+  document.getElementById('cocina-titulo').textContent = receta.nombre;
+  document.getElementById('cocina-meta').textContent =
+    [receta.tiempo ? '⏱ ' + receta.tiempo + ' min' : '',
+     receta.reutilizable && receta.reutilizable !== 'no'
+       ? '♻️ ' + reutilizableLabel(receta.reutilizable) : '']
+      .filter(Boolean).join(' · ');
+  document.getElementById('cocina-aviso').innerHTML = state.cocina.aviso
+    ? '<div class="cocina-aviso">' + escHtmlReceta(state.cocina.aviso) + '</div>' : '';
+  document.getElementById('cocina-raciones-numero').textContent = datos.raciones;
+  document.getElementById('cocina-base').textContent =
+    'receta base para ' + datos.base + ' · 👥' + datos.raciones + '/' + datos.base;
+  document.getElementById('cocina-ingredientes').innerHTML = datos.ingredientes.length
+    ? datos.ingredientes.map((ing, i) => {
+        const hecho = state.cocina.ingredientesHechos.has(i);
+        return '<li><label class="cocina-item' + (hecho ? ' hecho' : '') + '">' +
+          '<input type="checkbox" ' + (hecho ? 'checked' : '') +
+          ' onchange="alternarHechoCocina(\'ingrediente\',' + i + ',this.checked)">' +
+          '<span class="cocina-texto"><span class="cocina-cantidad">' +
+          escHtmlReceta(ing.textoCantidad) + '</span> · ' +
+          escHtmlReceta(ing.nombre) + '</span></label></li>';
+      }).join('')
+    : '<li class="cocina-item">Sin ingredientes en la ficha.</li>';
+  document.getElementById('cocina-pasos').innerHTML = pasos.length
+    ? pasos.map((paso, i) => {
+        const hecho = state.cocina.pasosHechos.has(i);
+        return '<li><label class="cocina-item' + (hecho ? ' hecho' : '') + '">' +
+          '<input type="checkbox" ' + (hecho ? 'checked' : '') +
+          ' onchange="alternarHechoCocina(\'paso\',' + i + ',this.checked)">' +
+          '<span class="cocina-paso-numero">' + (i + 1) + '.</span>' +
+          '<span class="cocina-texto">' + escHtmlReceta(paso) + '</span></label></li>';
+      }).join('')
+    : '<li class="cocina-item">Sin elaboración escrita en la ficha.</li>';
+  document.getElementById('cocina-notas').innerHTML = detalle.notasLibres
+    ? '<h3 class="cocina-seccion">📝 Notas</h3><div class="cocina-item" style="cursor:default;">' +
+      escHtmlReceta(detalle.notasLibres) + '</div>' : '';
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && state.cocina) cerrarModoCocina();
+});
 
 // ── Comensales: estado en este navegador, por semana ──
 const COMENSALES_KEY = 'menu_comensales_semana';
@@ -5383,11 +5820,14 @@ function renderListaCompra() {
 
 function toggleComprado(idx) {
   state.listaCompra[idx].comprado = !state.listaCompra[idx].comprado;
-  //saveLocal();
+  // Con conexión se conserva para la lectura sin conexión; sin
+  // conexión solo marca en pantalla y no guarda el cambio.
+  if (!state.sinConexion) guardarUltimaCargaLocal();
   renderListaCompra();
 }
 
 function marcarCompraRealizada() {
+  if (bloquearSiSinConexion()) return;
   if (!confirm('¿Marcar compra realizada? Se actualizará el stock con los ingredientes comprados y se quitarán los extras marcados.')) return;
   state.listaCompra.forEach(item => {
     if (item.aComprar > 0) {
@@ -5439,6 +5879,7 @@ function renderCocinadas() {
 }
 
 function marcarCocinadas() {
+  if (bloquearSiSinConexion()) return;
   const checks = document.querySelectorAll('#cocinadas-lista input[type="checkbox"]:checked');
   if (checks.length === 0) { showToast('Selecciona al menos una receta', 'error'); return; }
 
@@ -5534,6 +5975,7 @@ async function probarScript() {
 
 // ── ESCRITURA VÍA APPS SCRIPT ────────────────────────────────
 async function scriptPost(action, payload) {
+  if (bloquearSiSinConexion()) return false;
   const url = state.config.scriptUrl;
   if (!url) return false;
   const token = ensureWriteToken();
@@ -5548,6 +5990,7 @@ async function scriptPost(action, payload) {
       setWriteToken('');
       showToast('Token rechazado: vuelve a guardarlo para introducirlo de nuevo', 'error');
     }
+    if (data.ok === true) guardarUltimaCargaLocal();
     return data.ok === true;
   } catch(e) {
     console.error('Apps Script error:', e);
@@ -5572,11 +6015,26 @@ async function syncAllToSheets() {
   ]);
 }
 
-function terminarCarga() {
+function terminarCarga(conDatosNuevos) {
   normalizarVinculosMenu(state.menu, state.recetas);
   state.cargando = false;
+  renderSemanaLabel();
   renderRecetas(); renderStock(); renderCongelador(); renderMenuGrid();
   generarListaCompra();
+  if (conDatosNuevos) {
+    state.sinConexion = false;
+    guardarUltimaCargaLocal();
+  }
+  actualizarBannerSinConexion();
+}
+function terminarCargaSinDatos(mensajeError) {
+  if (cargarUltimaCargaLocal()) {
+    terminarCarga(false);
+    showToast('Sin conexión: datos de la última carga', 'error');
+  } else {
+    terminarCarga(false);
+    if (mensajeError) showToast(mensajeError, 'error');
+  }
 }
 
 async function loadFromSheets() {
@@ -5621,7 +6079,7 @@ async function loadFromSheets() {
 
 });
         });
-        terminarCarga();
+        terminarCarga(true);
         showToast('Datos cargados desde Google Sheets ✓', 'success');
         return;
       }
@@ -5629,7 +6087,7 @@ async function loadFromSheets() {
   }
 
   // Fallback: leer via API Key (solo lectura)
-  if (!state.config.sheetId || !state.config.apiKey) { terminarCarga(); return; }
+  if (!state.config.sheetId || !state.config.apiKey) { terminarCargaSinDatos(); return; }
   const base = `https://sheets.googleapis.com/v4/spreadsheets/${state.config.sheetId}/values`;
   const key = `?key=${state.config.apiKey}`;
   try {
@@ -5672,11 +6130,14 @@ if (row[2]) state.menu[`${row[0]}_cena`] = {
 };
       });
     }
-    terminarCarga();
-    showToast('Datos cargados desde Google Sheets ✓', 'success');
+    if (rRes.values && rRes.values.length > 1) {
+      terminarCarga(true);
+      showToast('Datos cargados desde Google Sheets ✓', 'success');
+    } else {
+      terminarCargaSinDatos('No se han podido cargar los datos de Sheets');
+    }
   } catch(e) {
-    terminarCarga();
-    showToast('Error cargando Sheets: ' + e.message, 'error');
+    terminarCargaSinDatos('Error cargando Sheets: ' + e.message);
   }
 }
 
