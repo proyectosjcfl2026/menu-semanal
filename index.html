@@ -288,6 +288,21 @@
   .badge-cena { background: #e8f0ff; color: #3a5fb8; }
   .badge-ambas { background: #e8f5ea; color: #2e7d32; }
   .badge-reutilizable { background: #f5e8ff; color: #6a3db8; }
+  .badge-etiqueta { background: #fdf3e3; color: #8a5a12; }
+
+  /* ── FILTROS DE RECETAS ── */
+  .recetas-filtros {
+    display: grid;
+    grid-template-columns: 2fr 1fr 1fr 1fr 1fr auto;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .recetas-filtros input, .recetas-filtros select { width: 100%; padding: 8px; }
+  @media(max-width:700px) {
+    .recetas-filtros { grid-template-columns: 1fr 1fr; }
+    .recetas-filtros .filtro-buscar { grid-column: 1/-1; }
+  }
+  .detalle-ingredientes { margin: 8px 0 8px 18px; line-height: 1.7; font-size: 0.9rem; }
 
   /* ── MENÚ GRID ── */
   .menu-grid {
@@ -646,6 +661,35 @@
           <button class="btn btn-primary" onclick="abrirModalReceta()">➕ Nueva receta</button>
         </div>
       </div>
+      <div class="recetas-filtros">
+        <input type="search" id="filtro-receta-texto" class="filtro-buscar" placeholder="🔎 Buscar por nombre o ingrediente…" oninput="actualizarFiltrosRecetas()">
+        <select id="filtro-receta-tipo" onchange="actualizarFiltrosRecetas()" aria-label="Tipo">
+          <option value="">Tipo: todas</option>
+          <option value="comida">🌞 Comida</option>
+          <option value="cena">🌙 Cena</option>
+          <option value="ambas">🌞🌙 Ambas</option>
+        </select>
+        <select id="filtro-receta-reutilizable" onchange="actualizarFiltrosRecetas()" aria-label="Reutilizable">
+          <option value="">Reutilizable: todas</option>
+          <option value="no">No reutilizable</option>
+          <option value="si-seguidos">♻️ Días seguidos</option>
+          <option value="si-congelado">♻️ Con congelación</option>
+        </select>
+        <select id="filtro-receta-tiempo" onchange="actualizarFiltrosRecetas()" aria-label="Tiempo máximo">
+          <option value="">Tiempo: cualquiera</option>
+          <option value="15">≤ 15 min</option>
+          <option value="30">≤ 30 min</option>
+          <option value="45">≤ 45 min</option>
+          <option value="60">≤ 60 min</option>
+          <option value="90">≤ 90 min</option>
+          <option value="120">≤ 120 min</option>
+        </select>
+        <select id="filtro-receta-etiqueta" onchange="actualizarFiltrosRecetas()" aria-label="Etiqueta">
+          <option value="">Etiqueta: todas</option>
+        </select>
+        <button class="btn btn-secondary" onclick="limpiarFiltrosRecetas()">✕ Limpiar</button>
+      </div>
+      <div id="recetas-contador" style="font-size:0.82rem;color:var(--gray-mid);margin-bottom:10px;"></div>
       <div id="recetas-lista" class="recipe-list">
         <div class="empty-state">
           <div class="icon">👨‍🍳</div>
@@ -793,6 +837,19 @@
     <div class="btn-group">
       <button class="btn btn-primary" onclick="guardarReceta()">💾 Guardar receta</button>
       <button class="btn btn-secondary" onclick="cerrarModal('modal-receta')">Cancelar</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── MODAL DETALLE RECETA ── -->
+<div id="modal-receta-detalle" class="modal-overlay hidden">
+  <div class="modal">
+    <button class="modal-close" onclick="cerrarModal('modal-receta-detalle')">✕</button>
+    <div id="receta-detalle-contenido"></div>
+    <div class="btn-group">
+      <button class="btn btn-primary" onclick="editarDesdeDetalle()">✏️ Editar</button>
+      <button class="btn btn-secondary" onclick="duplicarDesdeDetalle()">📋 Duplicar</button>
+      <button class="btn btn-secondary" onclick="cerrarModal('modal-receta-detalle')">Cerrar</button>
     </div>
   </div>
 </div>
@@ -994,6 +1051,8 @@ let state = {
   listaCompra: [],
   slotActivo: null,
   editandoRecetaId: null,
+  detalleRecetaId: null,
+  filtrosRecetas: { texto: '', tipo: '', reutilizable: '', tiempoMax: '', etiqueta: '' },
   menuCole: null,
   sabadoSemana: null,
   comensales: {},
@@ -2499,11 +2558,167 @@ function limpiarSlot() {
 // ═══════════════════════════════════════════════════════
 // RECETAS
 // ═══════════════════════════════════════════════════════
-function abrirModalReceta(id = null) {
-  state.editandoRecetaId = id;
-  const receta = id ? state.recetas.find(r => r.id === id) : null;
+/* INICIO_RECETAS_BUSCABLES */
+// Buscador y filtros de recetas, detalle y duplicar (fase 2).
+// Funciones puras: no tocan datos; duplicar solo prepara la copia
+// y guardar sigue siendo acción del usuario, con su token.
+function normalizarBusquedaReceta(texto) {
+  return String(texto || '').toLowerCase().normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '').trim();
+}
 
-  document.getElementById('modal-receta-titulo').textContent = receta ? 'Editar receta' : 'Nueva receta';
+function etiquetasFiltroRecetas(recetas) {
+  const tags = new Set();
+  (recetas || []).forEach(r => etiquetasReceta(r).forEach(t => tags.add(t)));
+  return [...tags].sort();
+}
+
+// filtros: { texto, tipo, reutilizable, tiempoMax, etiqueta }.
+// Tipo «comida» incluye las de tipo ambas (sirven para comer) y
+// «cena» incluye ambas; «ambas» deja solo las marcadas como ambas.
+function filtrarRecetas(recetas, filtros = {}) {
+  const terminos = normalizarBusquedaReceta(filtros.texto).split(/\s+/).filter(Boolean);
+  const tiempoMax = parseFloat(filtros.tiempoMax) || null;
+  return (recetas || []).filter(r => {
+    if (filtros.tipo) {
+      if (filtros.tipo === 'ambas' && r.tipo !== 'ambas') return false;
+      if (filtros.tipo !== 'ambas' && r.tipo !== filtros.tipo && r.tipo !== 'ambas') return false;
+    }
+    if (filtros.reutilizable && (r.reutilizable || 'no') !== filtros.reutilizable) return false;
+    if (tiempoMax !== null) {
+      const t = parseFloat(r.tiempo);
+      if (!t || t > tiempoMax) return false;
+    }
+    if (filtros.etiqueta && !etiquetasReceta(r).has(filtros.etiqueta)) return false;
+    if (terminos.length) {
+      const buscable = normalizarBusquedaReceta(
+        r.nombre + ' ' + (r.ingredientes || []).map(i => i.nombre).join(' '));
+      if (!terminos.every(t => buscable.includes(t))) return false;
+    }
+    return true;
+  });
+}
+
+// Separa las notas en etiquetas, notas libres e instrucciones
+// («Elaboración: …» hasta el final), para la ficha de detalle.
+function detalleReceta(receta) {
+  const notas = String((receta && receta.notas) || '');
+  const corte = notas.search(/elaboraci[oó]n\s*:/i);
+  const antes = corte >= 0 ? notas.slice(0, corte) : notas;
+  const instrucciones = corte >= 0
+    ? notas.slice(corte).replace(/^elaboraci[oó]n\s*:\s*/i, '').trim() : '';
+  const notasLibres = antes.replace(/#[a-záéíóúñ-]+/gi, '').replace(/\n{2,}/g, '\n').trim();
+  return {
+    etiquetas: [...etiquetasReceta(receta)].sort(),
+    notasLibres,
+    instrucciones,
+  };
+}
+
+function nombreCopiaReceta(nombre, recetas) {
+  const usados = new Set((recetas || []).map(r => normalizarBusquedaReceta(r.nombre)));
+  let candidato = nombre + ' (copia)';
+  let n = 2;
+  while (usados.has(normalizarBusquedaReceta(candidato))) {
+    candidato = nombre + ' (copia ' + n + ')';
+    n++;
+  }
+  return candidato;
+}
+
+// Copia profunda lista para editar y guardar como receta nueva;
+// la original no se toca.
+function duplicarRecetaDatos(receta, recetas) {
+  return {
+    nombre: nombreCopiaReceta(receta.nombre, recetas),
+    tipo: receta.tipo,
+    reutilizable: receta.reutilizable,
+    tiempo: receta.tiempo || null,
+    notas: receta.notas || '',
+    ingredientes: (receta.ingredientes || []).map(i => ({ ...i })),
+  };
+}
+/* FIN_RECETAS_BUSCABLES */
+
+function escHtmlReceta(texto) {
+  return String(texto ?? '').replace(/[&<>"']/g, c =>
+    ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+function actualizarFiltrosRecetas() {
+  state.filtrosRecetas = {
+    texto: document.getElementById('filtro-receta-texto').value,
+    tipo: document.getElementById('filtro-receta-tipo').value,
+    reutilizable: document.getElementById('filtro-receta-reutilizable').value,
+    tiempoMax: document.getElementById('filtro-receta-tiempo').value,
+    etiqueta: document.getElementById('filtro-receta-etiqueta').value,
+  };
+  renderRecetas();
+}
+
+function limpiarFiltrosRecetas() {
+  state.filtrosRecetas = { texto: '', tipo: '', reutilizable: '', tiempoMax: '', etiqueta: '' };
+  document.getElementById('filtro-receta-texto').value = '';
+  document.getElementById('filtro-receta-tipo').value = '';
+  document.getElementById('filtro-receta-reutilizable').value = '';
+  document.getElementById('filtro-receta-tiempo').value = '';
+  document.getElementById('filtro-receta-etiqueta').value = '';
+  renderRecetas();
+}
+
+function abrirDetalleReceta(id) {
+  const r = state.recetas.find(x => x.id === id);
+  if (!r) return;
+  state.detalleRecetaId = id;
+  const d = detalleReceta(r);
+  const ings = (r.ingredientes || []).map(i =>
+    `<li>${escHtmlReceta(i.nombre)} — ${escHtmlReceta(i.cantidad)} ${escHtmlReceta(i.unidad)}</li>`).join('');
+  document.getElementById('receta-detalle-contenido').innerHTML = `
+    <div class="modal-title">${escHtmlReceta(r.nombre)}</div>
+    <div class="recipe-item-meta" style="margin-bottom:10px;">
+      <span class="badge badge-${escHtmlReceta(r.tipo)}">${tipoLabel(r.tipo)}</span>
+      ${r.reutilizable && r.reutilizable !== 'no' ? `<span class="badge badge-reutilizable">♻️ ${reutilizableLabel(r.reutilizable)}</span>` : ''}
+      ${r.tiempo ? `<span>⏱ ${escHtmlReceta(r.tiempo)} min</span>` : ''}
+      ${d.etiquetas.map(t => `<span class="badge badge-etiqueta">#${escHtmlReceta(t)}</span>`).join('')}
+    </div>
+    <strong style="font-size:0.9rem;">🥄 Ingredientes</strong>
+    ${ings ? `<ul class="detalle-ingredientes">${ings}</ul>` : '<p style="color:var(--gray-mid);">Sin ingredientes.</p>'}
+    ${d.instrucciones ? `<strong style="font-size:0.9rem;">👩‍🍳 Elaboración</strong>
+      <p style="font-size:0.9rem;line-height:1.6;margin:8px 0;white-space:pre-line;">${escHtmlReceta(d.instrucciones)}</p>` : ''}
+    ${d.notasLibres ? `<strong style="font-size:0.9rem;">📝 Notas</strong>
+      <p style="font-size:0.9rem;line-height:1.6;margin:8px 0;white-space:pre-line;">${escHtmlReceta(d.notasLibres)}</p>` : ''}
+  `;
+  document.getElementById('modal-receta-detalle').classList.remove('hidden');
+}
+
+function editarDesdeDetalle() {
+  const id = state.detalleRecetaId;
+  cerrarModal('modal-receta-detalle');
+  abrirModalReceta(id);
+}
+
+function duplicarDesdeDetalle() {
+  const id = state.detalleRecetaId;
+  cerrarModal('modal-receta-detalle');
+  duplicarReceta(id);
+}
+
+// Duplicar no guarda nada en silencio: pide confirmación y abre la
+// copia en el editor para revisarla antes de guardar con el token.
+function duplicarReceta(id) {
+  const r = state.recetas.find(x => x.id === id);
+  if (!r) return;
+  const copia = duplicarRecetaDatos(r, state.recetas);
+  if (!confirm('¿Duplicar «' + r.nombre + '» como «' + copia.nombre + '»?\n\nSe abrirá la copia en el editor; no se guarda nada hasta que pulses «Guardar receta».')) return;
+  abrirModalReceta(null, copia);
+}
+
+function abrirModalReceta(id = null, copia = null) {
+  state.editandoRecetaId = id;
+  const receta = copia || (id ? state.recetas.find(r => r.id === id) : null);
+
+  document.getElementById('modal-receta-titulo').textContent =
+    copia ? 'Duplicar receta' : (receta ? 'Editar receta' : 'Nueva receta');
   document.getElementById('receta-nombre').value = receta ? receta.nombre : '';
   document.getElementById('receta-tipo').value = receta ? receta.tipo : 'ambas';
   document.getElementById('receta-reutilizable').value = receta ? receta.reutilizable : 'no';
@@ -2603,25 +2818,49 @@ function actualizarStockConIngredientes(receta) {
 
 function renderRecetas() {
   const lista = document.getElementById('recetas-lista');
+  const contador = document.getElementById('recetas-contador');
+  // Opciones de etiqueta según las presentes en notas, conservando la elegida.
+  const selEtiqueta = document.getElementById('filtro-receta-etiqueta');
+  if (selEtiqueta) {
+    const elegida = state.filtrosRecetas.etiqueta;
+    selEtiqueta.innerHTML = '<option value="">Etiqueta: todas</option>' +
+      etiquetasFiltroRecetas(state.recetas).map(t =>
+        `<option value="${escHtmlReceta(t)}" ${t === elegida ? 'selected' : ''}>#${escHtmlReceta(t)}</option>`).join('');
+    if (elegida && !etiquetasFiltroRecetas(state.recetas).includes(elegida)) {
+      state.filtrosRecetas.etiqueta = '';
+    }
+  }
   if (state.recetas.length === 0) {
+    if (contador) contador.textContent = '';
     lista.innerHTML = `<div class="empty-state"><div class="icon">👨‍🍳</div><p>No hay recetas todavía.<br>Añade tu primera receta para empezar.</p></div>`;
     return;
   }
-  lista.innerHTML = state.recetas.map(r => `
-    <div class="recipe-item">
+  const visibles = filtrarRecetas(state.recetas, state.filtrosRecetas);
+  if (contador) {
+    contador.textContent = visibles.length === state.recetas.length
+      ? state.recetas.length + ' recetas'
+      : visibles.length + ' de ' + state.recetas.length + ' recetas';
+  }
+  if (visibles.length === 0) {
+    lista.innerHTML = `<div class="empty-state"><div class="icon">🔎</div><p>Ninguna receta encaja con esos filtros.<br><button class="btn btn-secondary btn-sm" style="margin-top:8px;" onclick="limpiarFiltrosRecetas()">✕ Limpiar filtros</button></p></div>`;
+    return;
+  }
+  lista.innerHTML = visibles.map(r => `
+    <div class="recipe-item" onclick="abrirDetalleReceta('${r.id}')" style="cursor:pointer;" title="Ver detalle">
       <div class="recipe-item-info">
-        <div class="recipe-item-name">${r.nombre}</div>
+        <div class="recipe-item-name">${escHtmlReceta(r.nombre)}</div>
         <div class="recipe-item-meta">
-          <span class="badge badge-${r.tipo}">${tipoLabel(r.tipo)}</span>
+          <span class="badge badge-${escHtmlReceta(r.tipo)}">${tipoLabel(r.tipo)}</span>
           ${r.reutilizable !== 'no' ? `<span class="badge badge-reutilizable">♻️ ${reutilizableLabel(r.reutilizable)}</span>` : ''}
-          ${r.tiempo ? `<span>⏱ ${r.tiempo} min</span>` : ''}
+          ${r.tiempo ? `<span>⏱ ${escHtmlReceta(r.tiempo)} min</span>` : ''}
           <span>🥄 ${(r.ingredientes||[]).length} ingredientes</span>
+          ${[...etiquetasReceta(r)].sort().map(t => `<span class="badge badge-etiqueta">#${escHtmlReceta(t)}</span>`).join('')}
         </div>
-        ${r.notas ? `<div style="font-size:0.75rem;color:var(--gray-mid);margin-top:4px;">📝 ${r.notas}</div>` : ''}
       </div>
       <div class="flex gap-8">
-        <button class="btn btn-secondary btn-sm" onclick="abrirModalReceta('${r.id}')">✏️</button>
-        <button class="btn btn-sm" style="background:#ffeaea;color:var(--danger)" onclick="eliminarReceta('${r.id}')">🗑️</button>
+        <button class="btn btn-secondary btn-sm" title="Duplicar" onclick="event.stopPropagation();duplicarReceta('${r.id}')">📋</button>
+        <button class="btn btn-secondary btn-sm" title="Editar" onclick="event.stopPropagation();abrirModalReceta('${r.id}')">✏️</button>
+        <button class="btn btn-sm" title="Eliminar" style="background:#ffeaea;color:var(--danger)" onclick="event.stopPropagation();eliminarReceta('${r.id}')">🗑️</button>
       </div>
     </div>
   `).join('');
