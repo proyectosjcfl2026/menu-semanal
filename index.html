@@ -750,6 +750,7 @@
         <div class="card-title" style="margin-bottom:0">📖 Mis recetas</div>
         <div class="flex gap-8 flex-wrap">
           <button class="btn btn-secondary" onclick="importarRecetasFase2()">📥 Añadir recetas fase 2</button>
+          <button class="btn btn-secondary" id="btn-actualizar-lasana" onclick="actualizarLasanaDetallada()" style="display:none">📝 Actualizar lasaña detallada</button>
           <button class="btn btn-primary" onclick="abrirModalReceta()">➕ Nueva receta</button>
         </div>
       </div>
@@ -3163,6 +3164,7 @@ function actualizarStockConIngredientes(receta) {
 }
 
 function renderRecetas() {
+  actualizarBotonLasana();
   const lista = document.getElementById('recetas-lista');
   const contador = document.getElementById('recetas-contador');
   // Opciones de etiqueta según las presentes en notas, conservando la elegida.
@@ -4607,6 +4609,127 @@ async function limpiarDuplicados() {
   }
 }
 /* FIN_LIMPIEZA_DUPLICADOS */
+
+/* INICIO_LASANA_DETALLADA */
+// ═══════════════════════════════════════════════════════
+// ACTUALIZACIÓN PUNTUAL: LASAÑA DETALLADA
+// Sustituye solo las notas de la lasaña ya importada por la
+// elaboración detallada aprobada por Jacobo. No toca nombre,
+// ingredientes, tipo, tiempo ni reutilizable, y es idempotente.
+// ═══════════════════════════════════════════════════════
+const ID_LASANA_DETALLADA = 'r_fase2_lasana_de_carne_y_espinacas';
+const NOMBRE_LASANA_DETALLADA = 'Lasaña de carne y espinacas';
+const NOTAS_LASANA_DETALLADA = `#pasta #carne #congelable #lote
+Elaboración:
+1. Boloñesa: sofríe la cebolla picada con aceite y sal 8-10 minutos. Añade el ajo y cocina 1 minuto. Sube el fuego, incorpora la carne y cocínala deshaciendo los grumos hasta que se dore; retira parte de la grasa si suelta mucha.
+2. Añade el bote de tomate y cuece a fuego suave 25-30 minutos, hasta que quede jugosa pero no aguada. Incorpora las espinacas al final: si son frescas, por tandas durante 3-5 minutos; si son congeladas, descongeladas y muy bien escurridas. Rectifica de sal.
+3. Bechamel: derrite 1/4 de bloque de mantequilla (unos 60 g si el bloque es de 250 g). Añade 70 g de harina de garbanzo y remueve 1-2 minutos. Incorpora 700 ml de leche poco a poco con varillas y cocina a fuego suave 8-10 minutos, hasta que espese pero siga fluida y pierda el sabor a harina cruda. Sala al final; si espesa demasiado, añade un chorro de leche.
+4. Placas: sigue el paquete. Si son precocidas o directas al horno, úsalas tal cual. Si hay que cocerlas, hazlo en tandas en agua con sal, 1 minuto menos de lo indicado, y déjalas extendidas sobre paños para que no se peguen.
+5. Montaje: precalienta el horno a 180 ºC con ventilador o 200 ºC sin ventilador. En una fuente grande, de unos 30 x 20 cm, pon una capa fina de bechamel o salsa y repite placas, boloñesa y un poco de bechamel hasta hacer 3-4 capas. Termina con placas, bechamel generosa y queso rallado.
+6. Hornea 35-40 minutos, hasta que burbujee por los bordes y se dore el queso. Con placas directas al horno, tapa con papel de aluminio los primeros 20-25 minutos y destapa después. Deja reposar 15 minutos antes de cortar.
+7. Congelación: enfría, corta en porciones y congela bien envueltas o en recipientes herméticos. Para recalentar, descongela en la nevera desde la noche anterior y calienta tapada a 180 ºC durante 20-25 minutos, hasta que el centro esté bien caliente. Directa del congelador, 45-55 minutos tapada y unos minutos finales destapada.`;
+
+function normalizarNotasLasana(notas) {
+  return String(notas || '').replace(/\r\n?/g, '\n').trim();
+}
+function buscarLasanaDetallada(recetas) {
+  const lista = recetas || [];
+  return lista.find(r => String(r.id) === ID_LASANA_DETALLADA) ||
+    lista.find(r => String(r.nombre || '').trim() === NOMBRE_LASANA_DETALLADA) ||
+    null;
+}
+function estadoActualizacionLasana(recetas) {
+  const receta = buscarLasanaDetallada(recetas);
+  if (!receta) return { estado: 'no-encontrada', receta: null };
+  if (normalizarNotasLasana(receta.notas) === NOTAS_LASANA_DETALLADA) {
+    return { estado: 'actualizada', receta };
+  }
+  return { estado: 'pendiente', receta };
+}
+// Copia profunda: cambia solo «notas» de la lasaña. Si ya está
+// actualizada o no existe, devuelve las recetas sin cambios.
+function aplicarActualizacionLasana(recetas) {
+  const copia = JSON.parse(JSON.stringify(recetas || []));
+  const antes = estadoActualizacionLasana(copia);
+  if (antes.estado !== 'pendiente') {
+    return { recetas: copia, estado: antes.estado, cambiada: false };
+  }
+  antes.receta.notas = NOTAS_LASANA_DETALLADA;
+  return { recetas: copia, estado: 'actualizada', cambiada: true };
+}
+/* FIN_LASANA_DETALLADA */
+
+function actualizarBotonLasana() {
+  const boton = document.getElementById('btn-actualizar-lasana');
+  if (!boton) return;
+  const pendiente = !state.cargando &&
+    estadoActualizacionLasana(state.recetas).estado === 'pendiente';
+  boton.style.display = pendiente ? '' : 'none';
+}
+
+let actualizandoLasana = false;
+async function actualizarLasanaDetallada() {
+  if (actualizandoLasana) return;
+  if (state.cargando) {
+    showToast('Espera a que terminen de cargar tus datos', 'error');
+    return;
+  }
+  if (bloquearSiSinConexion()) return;
+  const estado = estadoActualizacionLasana(state.recetas);
+  if (estado.estado === 'no-encontrada') {
+    showToast('No se ha encontrado la receta «Lasaña de carne y espinacas»', 'error');
+    actualizarBotonLasana();
+    return;
+  }
+  if (estado.estado === 'actualizada') {
+    showToast('La lasaña ya tiene la elaboración detallada ✓', 'success');
+    actualizarBotonLasana();
+    return;
+  }
+  const confirmado = confirm(
+    'Se actualizará solo la elaboración de «Lasaña de carne y espinacas»:\n\n' +
+    '• Notas nuevas con las etiquetas actuales y 7 pasos detallados\n' +
+    '• Boloñesa, bechamel (1/4 de bloque de mantequilla, unos 60 g), placas, montaje, horneado y congelación\n' +
+    '• Sin cambios en ingredientes, tipo, tiempo ni reutilizable\n\n' +
+    'Se guardará en Sheets con tu token. ¿Seguir?'
+  );
+  if (!confirmado) return;
+  if (!state.config.scriptUrl) {
+    showToast('No hay Apps Script configurado: no se ha cambiado nada', 'error');
+    return;
+  }
+  if (!ensureWriteToken()) return;
+
+  const resultado = aplicarActualizacionLasana(state.recetas);
+  if (!resultado.cambiada) {
+    showToast('La lasaña ya tiene la elaboración detallada ✓', 'success');
+    actualizarBotonLasana();
+    return;
+  }
+
+  actualizandoLasana = true;
+  const recetasAntes = state.recetas;
+  state.recetas = resultado.recetas;
+  marcarCambios();
+  renderRecetas();
+  showToast('Guardando la lasaña detallada en Sheets…');
+  try {
+    const guardado = await scriptPost('saveRecetas', { recetas: state.recetas });
+    if (guardado) {
+      limpiarCambios();
+      showToast('Lasaña actualizada con la elaboración detallada ✓', 'success');
+    } else {
+      // No dar por aplicado un cambio que Sheets no confirmó.
+      state.recetas = recetasAntes;
+      marcarCambios();
+      renderRecetas();
+      showToast('No se pudo guardar en Sheets. La lasaña queda como estaba; revisa el token y vuelve a intentarlo.', 'error');
+    }
+  } finally {
+    actualizandoLasana = false;
+    actualizarBotonLasana();
+  }
+}
 
 function tipoLabel(t) {
   return { comida: '🌞 Comida', cena: '🌙 Cena', ambas: '🌞🌙 Ambas' }[t] || t;
